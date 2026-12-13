@@ -2,8 +2,9 @@ import Phaser from 'phaser';
 import gsap from 'gsap';
 import { Backdrop } from '../Backdrop';
 import { audio } from '../audio';
-import { loadBestDistance } from '../save';
-import { CAR_TEX_H, CAR_TEX_W, HEAD_TEX_SIZE, TEX, WHEEL_TEX_SIZE } from '../textures';
+import { loadProgress } from '../save';
+import { vehicleSpec, type ProgressData } from '../progression';
+import { CAR_TEX_H, CAR_TEX_W, HEAD_TEX_SIZE, TEX } from '../textures';
 import { onLanguageChange, t } from '../i18n';
 import {
   COLORS,
@@ -27,6 +28,9 @@ export class MenuScene extends Phaser.Scene {
   private tagline!: Phaser.GameObjects.Text;
   private bestText!: Phaser.GameObjects.Text;
   private bestPanel!: Phaser.GameObjects.Graphics;
+  private coinText!: Phaser.GameObjects.Text;
+  private coinIcon!: Phaser.GameObjects.Image;
+  private progress!: ProgressData;
   private controls!: Phaser.GameObjects.Text;
   private ground!: Phaser.GameObjects.Graphics;
   private car!: Phaser.GameObjects.Image;
@@ -34,6 +38,8 @@ export class MenuScene extends Phaser.Scene {
   private wheels: Phaser.GameObjects.Image[] = [];
   private play!: Phaser.GameObjects.Container;
   private playUI!: UIButton;
+  private garage!: Phaser.GameObjects.Container;
+  private garageUI!: UIButton;
   private muteButton!: Phaser.GameObjects.Container;
   private muteIcon!: Phaser.GameObjects.Graphics;
   private langSwitch!: LanguageSwitch;
@@ -49,6 +55,7 @@ export class MenuScene extends Phaser.Scene {
 
   create(): void {
     this.starting = false;
+    this.progress = loadProgress();
     this.scroll = 0;
     this.backdrop = new Backdrop(this, 0);
 
@@ -86,6 +93,8 @@ export class MenuScene extends Phaser.Scene {
 
     this.bestPanel = this.add.graphics().setDepth(11);
     this.bestText = addText(this, 0, 0, '', 18, COLORS.ink).setOrigin(0.5).setDepth(12);
+    this.coinText = addText(this, 0, 0, '', 13, COLORS.accent).setOrigin(0.5).setDepth(12);
+    this.coinIcon = this.add.image(0, 0, TEX.coin).setDisplaySize(18, 18).setDepth(12);
 
     this.tagline = addText(this, 0, 0, t('menu.tagline'), 16, COLORS.dim).setOrigin(0.5).setDepth(10);
 
@@ -97,6 +106,16 @@ export class MenuScene extends Phaser.Scene {
     this.playUI = play;
     this.play = play.container;
     this.play.setDepth(20);
+
+    const garage = makeButton(this, t('menu.garage'), () => this.openGarage(), {
+      width: 220,
+      height: 48,
+      tone: 'ghost',
+      fontSize: 17,
+    });
+    this.garageUI = garage;
+    this.garage = garage.container;
+    this.garage.setDepth(20);
 
     const mute = makeIconButton(
       this,
@@ -120,6 +139,7 @@ export class MenuScene extends Phaser.Scene {
     this.scale.on('resize', this.handleResize, this);
     this.input.keyboard?.on('keydown-ENTER', this.startGame, this);
     this.input.keyboard?.on('keydown-SPACE', this.startGame, this);
+    this.input.keyboard?.on('keydown-G', this.openGarage, this);
     this.input.keyboard?.on('keydown-M', () => {
       audio.toggleMute();
       drawSoundIcon(this.muteIcon, audio.muted);
@@ -134,8 +154,11 @@ export class MenuScene extends Phaser.Scene {
       this.accentLine,
       this.tagline,
       this.play,
+      this.garage,
       this.bestText,
       this.bestPanel,
+      this.coinText,
+      this.coinIcon,
     ];
     gsap.from(this.introTargets, {
       alpha: 0,
@@ -149,6 +172,7 @@ export class MenuScene extends Phaser.Scene {
       this.scale.off('resize', this.handleResize, this);
       this.input.keyboard?.off('keydown-ENTER', this.startGame, this);
       this.input.keyboard?.off('keydown-SPACE', this.startGame, this);
+      this.input.keyboard?.off('keydown-G', this.openGarage, this);
       this.unsubLanguage?.();
       this.unsubLanguage = null;
       gsap.killTweensOf(this.introTargets);
@@ -166,6 +190,7 @@ export class MenuScene extends Phaser.Scene {
     this.accentLine.setText(t('menu.subtitle'));
     this.tagline.setText(t('menu.tagline'));
     this.playUI.setLabel(t('menu.play'));
+    this.garageUI.setLabel(t('menu.garage'));
     this.controls.setText(t('menu.controls'));
     this.langSwitch.refresh();
     this.layout(this.scale.width, this.scale.height);
@@ -182,7 +207,7 @@ export class MenuScene extends Phaser.Scene {
       .setPosition(width / 2, height * 0.175 + titleSize * 0.82);
     this.tagline.setPosition(width / 2, height * 0.34);
 
-    const best = loadBestDistance();
+    const best = this.progress.bests[this.progress.vehicle];
     this.bestText
       .setText(best > 0 ? t('menu.best', { meters: best }) : t('menu.noRuns'))
       .setPosition(width / 2, height * 0.4);
@@ -193,7 +218,19 @@ export class MenuScene extends Phaser.Scene {
     this.bestPanel.lineStyle(1.4, 0xffd35c, 0.35);
     this.bestPanel.strokeRoundedRect(width / 2 - bw / 2, height * 0.4 - 20, bw, 40, 20);
 
+    this.coinText
+      .setText(t('menu.coins', { coins: this.progress.totalCoins }))
+      .setPosition(width / 2 + 12, height * 0.445);
+    this.coinIcon.setPosition(width / 2 + 12 - this.coinText.width / 2 - 14, height * 0.445);
+
+    const spec = vehicleSpec(this.progress);
+    this.heroTexture = spec.id === 'truck' ? TEX.truck : TEX.car;
+    this.heroAxleX = spec.axleX;
+    this.heroWheelSize = spec.wheelRadius * 2 * HERO_SCALE;
+    this.car.setTexture(this.heroTexture);
+
     this.play.setPosition(width / 2, height * 0.52);
+    this.garage.setPosition(width / 2, height * 0.612);
     this.muteButton.setPosition(width - 40, 38);
     this.langSwitch.container.setPosition(58, 38);
 
@@ -233,6 +270,9 @@ export class MenuScene extends Phaser.Scene {
   }
 
   private heroBase = { x: 0, y: 0 };
+  private heroTexture: string = TEX.car;
+  private heroAxleX = 36;
+  private heroWheelSize = 48 * HERO_SCALE;
 
   private renderHero(bob: number): void {
     const scale = HERO_SCALE;
@@ -242,12 +282,12 @@ export class MenuScene extends Phaser.Scene {
     this.car.setDisplaySize(CAR_TEX_W * scale, CAR_TEX_H * scale).setPosition(x, cy);
     this.head.setDisplaySize(HEAD_TEX_SIZE * scale, HEAD_TEX_SIZE * scale).setPosition(x - 14 * scale, cy - 27 * scale);
     this.wheels[0]
-      .setDisplaySize(WHEEL_TEX_SIZE * scale, WHEEL_TEX_SIZE * scale)
-      .setPosition(x - 36 * scale, cy + 16 * scale)
+      .setDisplaySize(this.heroWheelSize, this.heroWheelSize)
+      .setPosition(x - this.heroAxleX * scale, cy + 16 * scale)
       .setRotation(this.heroSpin);
     this.wheels[1]
-      .setDisplaySize(WHEEL_TEX_SIZE * scale, WHEEL_TEX_SIZE * scale)
-      .setPosition(x + 36 * scale, cy + 16 * scale)
+      .setDisplaySize(this.heroWheelSize, this.heroWheelSize)
+      .setPosition(x + this.heroAxleX * scale, cy + 16 * scale)
       .setRotation(this.heroSpin);
   }
 
@@ -256,6 +296,13 @@ export class MenuScene extends Phaser.Scene {
     this.starting = true;
     audio.unlock();
     this.scene.start('Game');
+  }
+
+  private openGarage(): void {
+    if (this.starting) return;
+    this.starting = true;
+    audio.unlock();
+    this.scene.start('Garage');
   }
 
   update(time: number, delta: number): void {

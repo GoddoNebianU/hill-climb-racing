@@ -58,6 +58,7 @@ export interface ButtonOptions {
   height?: number;
   tone?: ButtonTone;
   fontSize?: number;
+  disabled?: boolean;
 }
 
 export interface UIButton {
@@ -101,16 +102,23 @@ export function makeButton(
   const container = scene.add.container(0, 0, [bg, text]);
   container.setSize(width, height);
   container.setScrollFactor(0);
-  container.setInteractive();
-  container.input!.cursor = 'pointer';
+
+  const enabled = options.disabled !== true;
+  container.setAlpha(enabled ? 1 : 0.42);
+  if (enabled) {
+    container.setInteractive();
+    if (container.input) container.input.cursor = 'pointer';
+  }
 
   container.on('pointerover', () => {
+    if (!enabled) return;
     scene.tweens.add({ targets: container, scale: 1.045, duration: 110, ease: 'Sine.Out' });
   });
   container.on('pointerout', () => {
     scene.tweens.add({ targets: container, scale: 1, duration: 130, ease: 'Sine.Out' });
   });
   container.on('pointerdown', () => {
+    if (!enabled) return;
     scene.tweens.add({
       targets: container,
       scale: 0.96,

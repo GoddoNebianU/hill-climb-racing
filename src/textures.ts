@@ -10,6 +10,7 @@ export const TEX = {
   fuel: 'hcd-fuel',
   wheel: 'hcd-wheel',
   car: 'hcd-car',
+  truck: 'hcd-truck',
   head: 'hcd-head',
   particle: 'hcd-particle',
 } as const;
@@ -424,6 +425,120 @@ function drawCar(ctx: Ctx): void {
   ctx.stroke();
 }
 
+function drawTruck(ctx: Ctx): void {
+  // Pickup body: low bed on the left, cab over the driver, long hood right.
+  ctx.fillStyle = '#6b7280';
+  roundRect(ctx, 1, 27, 10, 4.5, 2);
+  ctx.fill();
+  ctx.fillStyle = '#20242c';
+  roundRect(ctx, 0, 26.5, 4, 5.5, 2);
+  ctx.fill();
+
+  // Chassis rail
+  roundRect(ctx, 7, 24, 106, 13, 5);
+  ctx.fillStyle = '#1b2230';
+  ctx.fill();
+
+  // Bed
+  roundRect(ctx, 8, 22, 40, 15, 4);
+  const bed = ctx.createLinearGradient(0, 22, 0, 37);
+  bed.addColorStop(0, '#3f8fcf');
+  bed.addColorStop(1, '#255f95');
+  ctx.fillStyle = bed;
+  ctx.fill();
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = '#12324f';
+  ctx.stroke();
+
+  // Cargo crate in the bed
+  roundRect(ctx, 15, 12, 16, 11, 2);
+  ctx.fillStyle = '#b98a54';
+  ctx.fill();
+  ctx.strokeStyle = '#6e4b28';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.strokeStyle = '#8a6236';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(15, 17.5);
+  ctx.lineTo(31, 17.5);
+  ctx.stroke();
+
+  // Cab
+  ctx.beginPath();
+  ctx.moveTo(42, 37);
+  ctx.lineTo(42, 18);
+  ctx.quadraticCurveTo(43, 9, 52, 8);
+  ctx.lineTo(67, 8);
+  ctx.lineTo(76, 21);
+  ctx.lineTo(76, 37);
+  ctx.closePath();
+  const cab = ctx.createLinearGradient(0, 8, 0, 37);
+  cab.addColorStop(0, '#4b9be0');
+  cab.addColorStop(1, '#2a6aa8');
+  ctx.fillStyle = cab;
+  ctx.fill();
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = '#12324f';
+  ctx.stroke();
+
+  // Hood
+  roundRect(ctx, 74, 21, 39, 15, 4);
+  const hood = ctx.createLinearGradient(0, 21, 0, 36);
+  hood.addColorStop(0, '#3f8fcf');
+  hood.addColorStop(1, '#235b91');
+  ctx.fillStyle = hood;
+  ctx.fill();
+  ctx.strokeStyle = '#12324f';
+  ctx.stroke();
+
+  // Windshield + side window
+  ctx.fillStyle = '#17334d';
+  ctx.beginPath();
+  ctx.moveTo(63, 11);
+  ctx.lineTo(71, 11);
+  ctx.lineTo(75, 20);
+  ctx.lineTo(63, 20);
+  ctx.closePath();
+  ctx.fill();
+  roundRect(ctx, 47, 12, 13, 8, 2);
+  ctx.fillStyle = '#17334d';
+  ctx.fill();
+
+  // Door line + handle
+  ctx.strokeStyle = 'rgba(10, 28, 45, 0.7)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(46, 22);
+  ctx.lineTo(46, 35);
+  ctx.stroke();
+  ctx.fillStyle = '#cfe6ff';
+  roundRect(ctx, 51, 26, 7, 2.5, 1.2);
+  ctx.fill();
+
+  // Front bumper, headlight
+  ctx.fillStyle = '#2b2833';
+  roundRect(ctx, 111, 25, 8, 10, 3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(106, 29, 3.6, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffe6a3';
+  ctx.fill();
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = '#8a5a16';
+  ctx.stroke();
+
+  // Bed rail highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(10, 23);
+  ctx.lineTo(47, 23);
+  ctx.moveTo(76, 22);
+  ctx.lineTo(111, 22);
+  ctx.stroke();
+}
+
 function drawHead(ctx: Ctx): void {
   const c = HEAD_TEX_SIZE / 2;
 
@@ -502,6 +617,7 @@ export function createTextures(scene: Phaser.Scene): void {
   makeTexture(scene, TEX.fuel, FUEL_TEX_W, FUEL_TEX_H, drawFuel);
   makeTexture(scene, TEX.wheel, WHEEL_TEX_SIZE, WHEEL_TEX_SIZE, drawWheel);
   makeTexture(scene, TEX.car, CAR_TEX_W, CAR_TEX_H, drawCar);
+  makeTexture(scene, TEX.truck, CAR_TEX_W, CAR_TEX_H, drawTruck);
   makeTexture(scene, TEX.head, HEAD_TEX_SIZE, HEAD_TEX_SIZE, drawHead);
   makeTexture(scene, TEX.particle, 32, 32, drawParticle, 1);
 }

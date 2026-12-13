@@ -1,11 +1,10 @@
 import Matter from 'matter-js';
 import Phaser from 'phaser';
-import { CAR_TEX_H, CAR_TEX_W, HEAD_TEX_SIZE, TEX, WHEEL_TEX_SIZE } from './textures';
+import type { VehicleSpec } from './progression';
+import { CAR_TEX_H, CAR_TEX_W, HEAD_TEX_SIZE, TEX } from './textures';
 
-export const WHEEL_RADIUS = 24;
 export const CHASSIS_W = 104;
 export const CHASSIS_H = 30;
-const AXLE_X = 36;
 const AXLE_Y = 16;
 const HEAD_OFFSET = { x: -14, y: -27 };
 export const HEAD_RADIUS = 11;
@@ -18,12 +17,16 @@ interface Anchor {
 /**
  * Chassis + two driven wheels held by a triangulated spring axle.
  * All art is positioned from the physics bodies every frame.
+ * Wheel radius, mass, axle width, suspension stiffness, torque, top speed and
+ * air control come from VehicleSpec, so garage upgrades change real physics.
  */
 export class Vehicle {
   readonly chassis: Matter.Body;
   readonly wheels: [Matter.Body, Matter.Body];
   readonly headOffset = HEAD_OFFSET;
   readonly headRadius = HEAD_RADIUS;
+  readonly wheelRadius: number;
+  private readonly spec: VehicleSpec;
 
   private readonly bodyImage: Phaser.GameObjects.Image;
   private readonly headImage: Phaser.GameObjects.Image;
@@ -31,9 +34,12 @@ export class Vehicle {
   private readonly suspension: Phaser.GameObjects.Graphics;
   private readonly anchors: Anchor[] = [];
 
-  constructor(scene: Phaser.Scene, x: number, y: number) {
+  constructor(scene: Phaser.Scene, x: number, y: number, spec: VehicleSpec) {
+    this.spec = spec;
+    this.wheelRadius = spec.wheelRadius;
+
     const chassis = scene.matter.add.rectangle(x, y, CHASSIS_W, CHASSIS_H, {
-      density: 0.0019,
+      density: spec.chassisDensity,
       friction: 0.35,
       frictionStatic: 0.6,
       restitution: 0.04,
@@ -43,8 +49,8 @@ export class Vehicle {
     }) as unknown as Matter.Body;
 
     const makeWheel = (offsetX: number): Matter.Body =>
-      scene.matter.add.circle(x + offsetX, y + AXLE_Y, WHEEL_RADIUS, {
-        density: 0.0026,
+      scene.matter.add.circle(x + offsetX, y + AXLE_Y, spec.wheelRadius, {
+        density: spec.wheelDensity,
         friction: 1.25,
         frictionStatic: 2.6,
         frictionAir: 0.004,
@@ -53,24 +59,24 @@ export class Vehicle {
         label: 'wheel',
       }) as unknown as Matter.Body;
 
-    const rear = makeWheel(-AXLE_X);
-    const front = makeWheel(AXLE_X);
+    const rear = makeWheel(-spec.axleX);
+    const front = makeWheel(spec.axleX);
     this.chassis = chassis;
     this.wheels = [rear, front];
 
     for (const wheel of this.wheels) {
       const dir = wheel === rear ? -1 : 1;
       const anchorPoints = [
-        { x: dir * AXLE_X, y: AXLE_Y - 12 },
-        { x: dir * AXLE_X - dir * 13, y: AXLE_Y + 10 },
+        { x: dir * spec.axleX, y: AXLE_Y - 12 },
+        { x: dir * spec.axleX - dir * 13, y: AXLE_Y + 10 },
       ];
       for (const local of anchorPoints) {
-        const restLength = Math.hypot(local.x - dir * AXLE_X, local.y - AXLE_Y);
+        const restLength = Math.hypot(local.x - dir * spec.axleX, local.y - AXLE_Y);
         scene.matter.add.constraint(
           chassis as unknown as MatterJS.BodyType,
           wheel as unknown as MatterJS.BodyType,
           restLength,
-          0.28,
+          spec.suspensionStiffness,
           {
             pointA: { x: local.x, y: local.y },
             pointB: { x: 0, y: 0 },
@@ -85,12 +91,18 @@ export class Vehicle {
     this.suspension = scene.add.graphics().setDepth(13);
 
     this.wheelImages = [
-      scene.add.image(0, 0, TEX.wheel).setDisplaySize(WHEEL_TEX_SIZE, WHEEL_TEX_SIZE).setDepth(14),
-      scene.add.image(0, 0, TEX.wheel).setDisplaySize(WHEEL_TEX_SIZE, WHEEL_TEX_SIZE).setDepth(14),
+      scene.add
+        .image(0, 0, TEX.wheel)
+        .setDisplaySize(spec.wheelRadius * 2, spec.wheelRadius * 2)
+        .setDepth(14),
+      scene.add
+        .image(0, 0, TEX.wheel)
+        .setDisplaySize(spec.wheelRadius * 2, spec.wheelRadius * 2)
+        .setDepth(14),
     ];
 
     this.bodyImage = scene.add
-      .image(x, y, TEX.car)
+      .image(x, y, spec.id === 'truck' ? TEX.truck : TEX.car)
       .setDisplaySize(CAR_TEX_W, CAR_TEX_H)
       .setDepth(15)
       .setRotation(chassis.angle);
@@ -135,21 +147,30 @@ export class Vehicle {
 
   /** Gas and brake, applied as wheel speed or mid-air body rotation. */
   drive(gas: boolean, brake: boolean, grounded: boolean, engineAlive: boolean): void {
+    const spec = this.spec;
     const powered = engineAlive && (gas || brake);
-    const target = gas && engineAlive ? 0.8 : brake ? -0.4 : 0;
+    // Torque raises both acceleration and the driven-wheel target; the vehicle's
+    // topSpeed factor caps the truck 8% below the jeep at the same engine level.
+    const torqueToSpeed = 0.78 + 0.22 * spec.torque;
+    const forward = 0.8 * spec.topSpeed * torqueToSpeed;
+    const reverse = -0.4 * spec.topSpeed * torqueToSpeed;
+    const target = gas && engineAlive ? forward : brake && engineAlive ? reverse : 0;
+    const torqueBlend = 0.7 + 0.3 * spec.torque;
 
     for (const wheel of this.wheels) {
       const wanted = grounded ? target : gas ? 0.8 : brake ? -0.5 : wheel.angularVelocity;
-      const blend = !powered ? 0.012 : grounded ? 0.09 : 0.03;
+      const blend = !powered ? 0.012 : grounded ? 0.09 * torqueBlend : 0.03 * torqueBlend;
       Matter.Body.setAngularVelocity(wheel, wheel.angularVelocity + (wanted - wheel.angularVelocity) * blend);
     }
 
     if (!grounded && engineAlive) {
       const chassis = this.chassis;
       if (gas || brake) {
-        const target = gas ? -0.3 : 0.3;
-        const next = chassis.angularVelocity + (target - chassis.angularVelocity) * 0.45;
-        Matter.Body.setAngularVelocity(chassis, Phaser.Math.Clamp(next, -0.32, 0.32));
+        const spin = 0.3 * spec.airControl;
+        const limit = 0.32 * spec.airControl;
+        const wanted = gas ? -spin : spin;
+        const next = chassis.angularVelocity + (wanted - chassis.angularVelocity) * 0.45;
+        Matter.Body.setAngularVelocity(chassis, Phaser.Math.Clamp(next, -limit, limit));
       } else {
         Matter.Body.setAngularVelocity(chassis, chassis.angularVelocity * 0.975);
       }
@@ -169,7 +190,7 @@ export class Vehicle {
 
     // Contact shadow projected onto the hillside.
     g.fillStyle(0x000000, 0.24);
-    g.fillEllipse(chassis.position.x, groundY - 1, 118, 17);
+    g.fillEllipse(chassis.position.x, groundY - 1, this.spec.axleX * 2 + 46, 17);
 
     for (let i = 0; i < this.wheels.length; i++) {
       const wheel = this.wheels[i];

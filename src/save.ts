@@ -1,27 +1,30 @@
-const BEST_KEY = 'hcd.bestDistance';
+import { createDefaultProgress, normalizeProgress, type ProgressData } from './progression';
+
+const PROGRESS_KEY = 'hcd.progress.v1';
+const LEGACY_BEST_KEY = 'hcd.bestDistance';
 const MUTE_KEY = 'hcd.muted';
 const LANGUAGE_KEY = 'hcd.lang';
 
 export type LanguageCode = 'en' | 'zh';
 
-function readNumber(key: string, fallback: number): number {
+function readRaw(key: string): string | null {
   try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) return fallback;
-    const value = Number(raw);
-    return Number.isFinite(value) ? value : fallback;
+    return localStorage.getItem(key);
   } catch {
-    return fallback;
+    return null;
   }
 }
 
+function readNumber(key: string, fallback: number): number {
+  const raw = readRaw(key);
+  if (raw === null) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
 function readBool(key: string, fallback: boolean): boolean {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? fallback : raw === '1';
-  } catch {
-    return fallback;
-  }
+  const raw = readRaw(key);
+  return raw === null ? fallback : raw === '1';
 }
 
 function write(key: string, value: string): void {
@@ -32,13 +35,31 @@ function write(key: string, value: string): void {
   }
 }
 
-export function loadBestDistance(): number {
-  return Math.max(0, readNumber(BEST_KEY, 0));
+/**
+ * Loads the garage/economy save. Saves created before the garage only have
+ * `hcd.bestDistance`; that best is folded into the jeep record and the legacy
+ * key is deliberately left untouched.
+ */
+export function loadProgress(): ProgressData {
+  const legacyBest = Math.max(0, readNumber(LEGACY_BEST_KEY, 0));
+  const raw = readRaw(PROGRESS_KEY);
+  if (raw === null) {
+    return normalizeProgress(createDefaultProgress(), legacyBest);
+  }
+
+  try {
+    return normalizeProgress(JSON.parse(raw), legacyBest);
+  } catch {
+    return normalizeProgress(createDefaultProgress(), legacyBest);
+  }
 }
 
-export function saveBestDistance(meters: number): void {
-  write(BEST_KEY, String(Math.max(0, Math.floor(meters))));
+export function saveProgress(progress: ProgressData): ProgressData {
+  const normalized = normalizeProgress(progress, 0);
+  write(PROGRESS_KEY, JSON.stringify(normalized));
+  return normalized;
 }
+
 
 export function loadMuted(): boolean {
   return readBool(MUTE_KEY, false);
@@ -49,11 +70,7 @@ export function saveMuted(muted: boolean): void {
 }
 
 export function loadLanguage(): LanguageCode {
-  try {
-    return localStorage.getItem(LANGUAGE_KEY) === 'zh' ? 'zh' : 'en';
-  } catch {
-    return 'en';
-  }
+  return readRaw(LANGUAGE_KEY) === 'zh' ? 'zh' : 'en';
 }
 
 export function saveLanguage(language: LanguageCode): void {

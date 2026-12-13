@@ -2,11 +2,21 @@ import Phaser from 'phaser';
 import gsap from 'gsap';
 import { Backdrop } from '../Backdrop';
 import { Terrain } from '../Terrain';
-import { Vehicle, HEAD_RADIUS, WHEEL_RADIUS } from '../Vehicle';
+import { Vehicle, HEAD_RADIUS } from '../Vehicle';
 import { TEX, COIN_TEX_SIZE, FUEL_TEX_W, FUEL_TEX_H } from '../textures';
 import { audio } from '../audio';
 import { onLanguageChange, t, type TranslationKey } from '../i18n';
-import { loadBestDistance, saveBestDistance } from '../save';
+import { loadProgress, saveProgress } from '../save';
+import {
+  bankRunCoins,
+  createRunTally,
+  setVehicleBest,
+  tallyCoin,
+  vehicleSpec,
+  type ProgressData,
+  type RunTally,
+  type VehicleId,
+} from '../progression';
 import {
   COLORS,
   addText,
@@ -71,10 +81,12 @@ export class GameScene extends Phaser.Scene {
   private fuelCans: FuelItem[] = [];
   private coinSpawnX = 640;
   private fuelSpawnX = 1080;
-  private coinsCollected = 0;
   private points = 0;
   private fuel = MAX_FUEL;
   private bestDistance = 0;
+  private progress!: ProgressData;
+  private vehicleId: VehicleId = 'jeep';
+  private runTally: RunTally = createRunTally();
   private maxDistance = 0;
   private startX = 0;
 
@@ -136,11 +148,13 @@ export class GameScene extends Phaser.Scene {
     this.fuelCans = [];
     this.coinSpawnX = 640;
     this.fuelSpawnX = 1080;
-    this.coinsCollected = 0;
     this.points = 0;
     this.fuel = MAX_FUEL;
     this.maxDistance = 0;
-    this.bestDistance = loadBestDistance();
+    this.progress = loadProgress();
+    this.vehicleId = this.progress.vehicle;
+    this.runTally = createRunTally();
+    this.bestDistance = this.progress.bests[this.vehicleId];
     this.keyGas = false;
     this.keyBrake = false;
     this.gasPointerId = null;
@@ -199,7 +213,7 @@ export class GameScene extends Phaser.Scene {
 
     const spawnX = 300;
     const surfaceY = this.terrain.heightAt(spawnX);
-    this.vehicle = new Vehicle(this, spawnX, surfaceY - 92);
+    this.vehicle = new Vehicle(this, spawnX, surfaceY - 92, vehicleSpec(this.progress));
     this.startX = spawnX;
     this.prevAngle = this.vehicle.angle;
 
@@ -252,6 +266,9 @@ export class GameScene extends Phaser.Scene {
     kb?.on('keydown-SPACE', () => {
       if (this.state === 'over') this.restartRun();
     });
+
+    window.addEventListener('blur', this.handleWindowBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     this.matter.world.on(
       'collisionstart',
@@ -489,7 +506,7 @@ export class GameScene extends Phaser.Scene {
     this.bestText.setText(t('hud.best', { meters: this.bestDistance }));
     const kmh = Math.round(this.vehicle.speed * KMH_PER_SPEED);
     this.speedText.setText(t('hud.speed', { kmh }));
-    this.coinText.setText(String(this.coinsCollected));
+    this.coinText.setText(String(this.runTally.coins));
     this.scoreText.setText(t('hud.points', { points: this.points }));
 
     const ratio = Phaser.Math.Clamp(this.fuel / MAX_FUEL, 0, 1);
@@ -562,6 +579,14 @@ export class GameScene extends Phaser.Scene {
     audio.startEngine();
   }
 
+  private handleWindowBlur = (): void => {
+    if (this.state === 'run') this.pauseRun();
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden && this.state === 'run') this.pauseRun();
+  };
+
   private restartRun(): void {
     this.scene.restart();
   }
@@ -569,6 +594,11 @@ export class GameScene extends Phaser.Scene {
   private goToMenu(): void {
     audio.stopEngine();
     this.scene.start('Menu');
+  }
+
+  private goToGarage(): void {
+    audio.stopEngine();
+    this.scene.start('Garage');
   }
 
   private endRun(cause: TranslationKey, title: TranslationKey = 'over.wrecked', silent = false): void {
@@ -585,11 +615,16 @@ export class GameScene extends Phaser.Scene {
       this.dust.emitParticleAt(this.vehicle.x, this.vehicle.y, 26);
     }
 
-    const newBest = Math.floor(this.maxDistance) > this.bestDistance;
+    const meters = Math.floor(this.maxDistance);
+    const bank = bankRunCoins(this.progress, this.runTally);
+    this.progress = bank.progress;
+    this.runTally = bank.tally;
+    const newBest = meters > this.bestDistance;
     if (newBest) {
-      this.bestDistance = Math.floor(this.maxDistance);
-      saveBestDistance(this.bestDistance);
+      this.bestDistance = meters;
+      this.progress = setVehicleBest(this.progress, this.vehicleId, meters);
     }
+    saveProgress(this.progress);
     this.overTitleKey = title;
     this.overCauseKey = cause;
     this.overNewBest = newBest;
@@ -717,7 +752,7 @@ export class GameScene extends Phaser.Scene {
   private checkGrounded(): boolean {
     for (const wheel of this.vehicle.wheels) {
       const surface = this.terrain.heightAt(wheel.position.x);
-      if (wheel.position.y + WHEEL_RADIUS >= surface - 7) return true;
+      if (wheel.position.y + this.vehicle.wheelRadius >= surface - 7) return true;
     }
     return false;
   }
@@ -930,7 +965,7 @@ export class GameScene extends Phaser.Scene {
         );
       if (!near) continue;
 
-      this.coinsCollected += 1;
+      tallyCoin(this.runTally);
       this.points += 10;
       audio.play('coin');
       this.sparkle.emitParticleAt(coin.x, coin.y, 8);
@@ -1115,14 +1150,14 @@ export class GameScene extends Phaser.Scene {
     const w = this.scale.width;
     const h = this.scale.height;
     const panelW = Math.min(440, w - 40);
-    const panelH = Math.min(452, h - 48);
+    const panelH = Math.min(510, h - 40);
     const { layer, cx, cy } = this.overlayBase(w, h, panelW, panelH);
 
     const titleColor = this.overTitleKey === 'over.outOfFuel' ? COLORS.accent : COLORS.red;
-    const title = addText(this, cx, cy - panelH * 0.4, t(this.overTitleKey), 34, titleColor).setOrigin(
+    const title = addText(this, cx, cy - panelH * 0.41, t(this.overTitleKey), 34, titleColor).setOrigin(
       0.5,
     );
-    const cause = addText(this, cx, cy - panelH * 0.325, t(this.overCauseKey), 14, COLORS.dim).setOrigin(
+    const cause = addText(this, cx, cy - panelH * 0.335, t(this.overCauseKey), 14, COLORS.dim).setOrigin(
       0.5,
     );
     layer.add([title, cause]);
@@ -1130,7 +1165,8 @@ export class GameScene extends Phaser.Scene {
     const meters = Math.floor(this.maxDistance);
     const rows: { label: string; value: string; accent?: boolean }[] = [
       { label: t('over.distance'), value: t('unit.meters', { meters }) },
-      { label: t('over.coins'), value: `${this.coinsCollected}` },
+      { label: t('over.coins'), value: `${this.runTally.coins}` },
+      { label: t('over.totalCoins'), value: `${this.progress.totalCoins}`, accent: true },
       { label: t('over.points'), value: `${this.points}` },
       {
         label: t('over.best'),
@@ -1141,8 +1177,8 @@ export class GameScene extends Phaser.Scene {
       },
     ];
 
-    const rowStart = cy - panelH * 0.24;
-    const rowStep = panelH * 0.072;
+    const rowStart = cy - panelH * 0.245;
+    const rowStep = panelH * 0.061;
     rows.forEach((row, index) => {
       const y = rowStart + index * rowStep;
       const label = addText(this, cx - panelW * 0.34, y, row.label, 13, COLORS.dim);
@@ -1157,22 +1193,30 @@ export class GameScene extends Phaser.Scene {
       layer.add([label, value]);
     });
 
-    const buttonH = Math.min(54, panelH * 0.13);
+    const buttonH = Math.min(48, panelH * 0.105);
+    const buttonW = Math.min(260, panelW - 60);
     const restart = makeButton(this, t('over.restart'), () => this.restartRun(), {
-      width: Math.min(260, panelW - 60),
+      width: buttonW,
       height: buttonH,
     });
-    restart.container.setPosition(cx, cy + panelH * 0.235);
-    const menu = makeButton(this, t('over.menu'), () => this.goToMenu(), {
-      width: Math.min(260, panelW - 60),
+    restart.container.setPosition(cx, cy + panelH * 0.16);
+    const garage = makeButton(this, t('over.garage'), () => this.goToGarage(), {
+      width: buttonW,
       height: buttonH,
       tone: 'ghost',
       fontSize: 18,
     });
-    menu.container.setPosition(cx, cy + panelH * 0.375);
-    layer.add([restart.container, menu.container]);
+    garage.container.setPosition(cx, cy + panelH * 0.28);
+    const menu = makeButton(this, t('over.menu'), () => this.goToMenu(), {
+      width: buttonW,
+      height: buttonH,
+      tone: 'ghost',
+      fontSize: 18,
+    });
+    menu.container.setPosition(cx, cy + panelH * 0.4);
+    layer.add([restart.container, garage.container, menu.container]);
 
-    const hint = addText(this, cx, cy + panelH * 0.465, t('over.hint'), 12, COLORS.dim).setOrigin(
+    const hint = addText(this, cx, cy + panelH * 0.475, t('over.hint'), 12, COLORS.dim).setOrigin(
       0.5,
     );
     layer.add(hint);
@@ -1198,6 +1242,8 @@ export class GameScene extends Phaser.Scene {
 
   private handleShutdown(): void {
     this.scale.off('resize', this.handleResize, this);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.input.off('pointerup', this.handlePointerUp, this);
     this.unsubLanguage?.();
     this.unsubLanguage = null;

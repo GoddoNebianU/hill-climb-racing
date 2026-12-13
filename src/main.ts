@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
 import { MenuScene } from './scenes/MenuScene';
 import { GameScene } from './scenes/GameScene';
+import { GarageScene } from './scenes/GarageScene';
 import { initLanguage } from './i18n';
 import './style.css';
 
@@ -35,7 +36,7 @@ const config: Phaser.Types.Core.GameConfig = {
   input: {
     activePointers: 4,
   },
-  scene: [BootScene, MenuScene, GameScene],
+  scene: [BootScene, MenuScene, GarageScene, GameScene],
 };
 
 const game = new Phaser.Game(config);
