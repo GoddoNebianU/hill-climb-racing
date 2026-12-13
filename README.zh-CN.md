@@ -89,7 +89,7 @@ Vite 的 `base` 设为 `./`，因此 `dist/` 也可以部署在 GitHub Pages 项
 
 本仓库实测（Bun 1.4.5，Chromium，2026-12-13）：
 
-- `bun run build` 通过：`tsc --noEmit` 无错误，Vite 输出 `dist/`，JS 包 1,454.47 kB（gzip 414.55 kB），CSS 0.28 kB。
+- `bun run build` 通过：`tsc --noEmit` 无错误，Vite 输出 `dist/`，JS 包 1,454.50 kB（gzip 414.52 kB），CSS 0.28 kB。
 - 在 1280×800 和 390×844 下完成浏览器冒烟测试，覆盖键盘驾驶、鼠标与触屏踏板、暂停/继续、静音、拾取油桶与油量耗尽、撞毁结算、重开、返回菜单、空翻与滞空奖励，以及刷新后保留最佳距离；控制台无报错。
 - 在主菜单、HUD、暂停浮层和结算浮层都操作过语言切换。每次切换都会立即更新全部可见文案，持久化 `hcd.lang`，并把 `document.documentElement.lang` 设为 `en` 或 `zh-CN`；刷新后保留所选语言。
 - 上方截图均为真实运行截图，PNG 均小于 300 kB。

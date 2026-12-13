@@ -89,7 +89,7 @@ Throttle builds wheel speed and climbs hills; releasing both pedals lets the car
 
 Measured on this checkout (Bun 1.4.5, Chromium, 2026-12-13):
 
-- `bun run build` passes: `tsc --noEmit` succeeds and Vite emits `dist/` with a 1,454.47 kB JS bundle (414.55 kB gzip) and a 0.28 kB CSS file.
+- `bun run build` passes: `tsc --noEmit` succeeds and Vite emits `dist/` with a 1,454.50 kB JS bundle (414.52 kB gzip) and a 0.28 kB CSS file.
 - Browser smoke tests at 1280×800 and 390×844 covered keyboard driving, mouse and touch pedals, pause/resume, mute, fuel pickup and fuel-out, crash game over, restart, return to menu, flip and airtime bonuses, and best-distance persistence across reload; no console errors were reported.
 - The language switch was exercised from the main menu, HUD, pause overlay and game-over overlay. Each switch updated all visible labels, persisted `hcd.lang`, and set `document.documentElement.lang` to `en` or `zh-CN`; reloading kept the chosen language.
 - Screenshots above are real captures from those runs, stored as PNGs under 300 kB each.
