@@ -237,11 +237,13 @@ function drawFuel(ctx: Ctx): void {
   roundRect(ctx, 7, 19, w - 14, 13, 2.5);
   ctx.fill();
 
+  // Language-neutral fuel drop, so the can reads the same in English and Chinese.
   ctx.fillStyle = '#b3341f';
-  ctx.font = 'bold 7px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('FUEL', w / 2, 25.5);
+  ctx.beginPath();
+  ctx.moveTo(w / 2, 19.5);
+  ctx.bezierCurveTo(w / 2 + 4.2, 23.5, w / 2 + 4.2, 28.2, w / 2, 29.5);
+  ctx.bezierCurveTo(w / 2 - 4.2, 28.2, w / 2 - 4.2, 23.5, w / 2, 19.5);
+  ctx.fill();
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
   roundRect(ctx, 6, 10.5, 4, h - 18, 2);
