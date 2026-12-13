@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
 import { audio } from './audio';
+import { getLanguage, setLanguage } from './i18n';
 
-export const FONT = '"Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif';
+export const FONT =
+  '"Trebuchet MS", "Segoe UI", system-ui, -apple-system, "Noto Sans SC", "Microsoft YaHei", sans-serif';
 export const COLORS = {
   ink: '#f4f7ff',
   dim: '#9fb0c9',
@@ -192,4 +194,72 @@ export function drawSoundIcon(g: Phaser.GameObjects.Graphics, muted: boolean): v
     g.arc(2, 0, 11, -0.75, 0.75);
     g.strokePath();
   }
+}
+
+export interface LanguageSwitch {
+  container: Phaser.GameObjects.Container;
+  refresh(): void;
+}
+
+/** Two-segment EN / 中文 switch shared by the menu, HUD and overlays. */
+export function makeLanguageSwitch(scene: Phaser.Scene): LanguageSwitch {
+  const width = 84;
+  const height = 30;
+  const inset = 2;
+  const half = width / 2;
+  const bg = scene.add.graphics();
+  const labelStyle = {
+    fontFamily: FONT,
+    fontSize: '12px',
+    fontStyle: 'bold',
+    resolution: Math.min(2, window.devicePixelRatio || 1),
+  };
+  const enText = scene.add.text(-half / 2, 0, 'EN', labelStyle).setOrigin(0.5);
+  const zhText = scene.add.text(half / 2, 0, '中文', labelStyle).setOrigin(0.5);
+  const enHit = scene.add
+    .zone(-half / 2, 0, half, height)
+    .setOrigin(0.5)
+    .setScrollFactor(0)
+    .setInteractive({ useHandCursor: true });
+  const zhHit = scene.add
+    .zone(half / 2, 0, half, height)
+    .setOrigin(0.5)
+    .setScrollFactor(0)
+    .setInteractive({ useHandCursor: true });
+
+  const container = scene.add
+    .container(0, 0, [bg, enText, zhText, enHit, zhHit])
+    .setScrollFactor(0)
+    .setSize(width, height);
+
+  const refresh = (): void => {
+    const language = getLanguage();
+    bg.clear();
+    bg.fillStyle(COLORS.panel, 0.78);
+    bg.fillRoundedRect(-half, -height / 2, width, height, height / 2);
+    bg.lineStyle(1.4, 0xffffff, 0.18);
+    bg.strokeRoundedRect(-half, -height / 2, width, height, height / 2);
+    bg.fillStyle(COLORS.accentHex, 1);
+    bg.fillRoundedRect(
+      language === 'en' ? -half + inset : 0,
+      -height / 2 + inset,
+      half - inset,
+      height - inset * 2,
+      (height - inset * 2) / 2,
+    );
+    enText.setColor(language === 'en' ? '#101522' : COLORS.dim);
+    zhText.setColor(language === 'zh' ? '#101522' : COLORS.dim);
+  };
+
+  const choose = (language: 'en' | 'zh'): void => {
+    audio.play('click');
+    setLanguage(language);
+    refresh();
+  };
+
+  enHit.on('pointerdown', () => choose('en'));
+  zhHit.on('pointerdown', () => choose('zh'));
+  refresh();
+
+  return { container, refresh };
 }

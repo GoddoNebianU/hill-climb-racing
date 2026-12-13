@@ -1,5 +1,8 @@
 const BEST_KEY = 'hcd.bestDistance';
 const MUTE_KEY = 'hcd.muted';
+const LANGUAGE_KEY = 'hcd.lang';
+
+export type LanguageCode = 'en' | 'zh';
 
 function readNumber(key: string, fallback: number): number {
   try {
@@ -43,4 +46,16 @@ export function loadMuted(): boolean {
 
 export function saveMuted(muted: boolean): void {
   write(MUTE_KEY, muted ? '1' : '0');
+}
+
+export function loadLanguage(): LanguageCode {
+  try {
+    return localStorage.getItem(LANGUAGE_KEY) === 'zh' ? 'zh' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+export function saveLanguage(language: LanguageCode): void {
+  write(LANGUAGE_KEY, language);
 }

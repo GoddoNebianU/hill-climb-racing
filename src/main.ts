@@ -2,7 +2,10 @@ import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
 import { MenuScene } from './scenes/MenuScene';
 import { GameScene } from './scenes/GameScene';
+import { initLanguage } from './i18n';
 import './style.css';
+
+initLanguage();
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,

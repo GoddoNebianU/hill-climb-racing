@@ -4,7 +4,18 @@ import { Backdrop } from '../Backdrop';
 import { audio } from '../audio';
 import { loadBestDistance } from '../save';
 import { CAR_TEX_H, CAR_TEX_W, HEAD_TEX_SIZE, TEX, WHEEL_TEX_SIZE } from '../textures';
-import { COLORS, addText, drawSoundIcon, makeButton, makeIconButton } from '../ui';
+import { onLanguageChange, t } from '../i18n';
+import {
+  COLORS,
+  FONT,
+  addText,
+  drawSoundIcon,
+  makeButton,
+  makeIconButton,
+  makeLanguageSwitch,
+  type LanguageSwitch,
+  type UIButton,
+} from '../ui';
 
 const HERO_SCALE = 1.3;
 
@@ -22,8 +33,11 @@ export class MenuScene extends Phaser.Scene {
   private head!: Phaser.GameObjects.Image;
   private wheels: Phaser.GameObjects.Image[] = [];
   private play!: Phaser.GameObjects.Container;
+  private playUI!: UIButton;
   private muteButton!: Phaser.GameObjects.Container;
   private muteIcon!: Phaser.GameObjects.Graphics;
+  private langSwitch!: LanguageSwitch;
+  private unsubLanguage: (() => void) | null = null;
   private scroll = 0;
   private heroSpin = 0;
   private starting = false;
@@ -47,10 +61,10 @@ export class MenuScene extends Phaser.Scene {
     ];
     this.head = this.add.image(0, 0, TEX.head).setDepth(9);
 
-    this.eyebrow = addText(this, 0, 0, 'ENDLESS OFF-ROAD', 15, COLORS.accent).setOrigin(0.5).setDepth(10);
+    this.eyebrow = addText(this, 0, 0, t('menu.eyebrow'), 15, COLORS.accent).setOrigin(0.5).setDepth(10);
     this.title = this.add
-      .text(0, 0, 'HILL CLIMB', {
-        fontFamily: '"Trebuchet MS", "Segoe UI", system-ui, sans-serif',
+      .text(0, 0, t('menu.title'), {
+        fontFamily: FONT,
         fontStyle: 'bold',
         color: COLORS.ink,
         resolution: Math.min(2, window.devicePixelRatio || 1),
@@ -60,8 +74,8 @@ export class MenuScene extends Phaser.Scene {
     this.title.setShadow(0, 6, 'rgba(0, 0, 0, 0.55)', 12, true, true);
 
     this.accentLine = this.add
-      .text(0, 0, 'D A S H', {
-        fontFamily: '"Trebuchet MS", "Segoe UI", system-ui, sans-serif',
+      .text(0, 0, t('menu.subtitle'), {
+        fontFamily: FONT,
         fontStyle: 'bold',
         color: COLORS.accent,
         resolution: Math.min(2, window.devicePixelRatio || 1),
@@ -73,13 +87,14 @@ export class MenuScene extends Phaser.Scene {
     this.bestPanel = this.add.graphics().setDepth(11);
     this.bestText = addText(this, 0, 0, '', 18, COLORS.ink).setOrigin(0.5).setDepth(12);
 
-    this.tagline = addText(this, 0, 0, 'How far can you climb?', 16, COLORS.dim).setOrigin(0.5).setDepth(10);
+    this.tagline = addText(this, 0, 0, t('menu.tagline'), 16, COLORS.dim).setOrigin(0.5).setDepth(10);
 
-    const play = makeButton(this, 'START ENGINE', () => this.startGame(), {
+    const play = makeButton(this, t('menu.play'), () => this.startGame(), {
       width: 260,
       height: 62,
       fontSize: 21,
     });
+    this.playUI = play;
     this.play = play.container;
     this.play.setDepth(20);
 
@@ -95,14 +110,10 @@ export class MenuScene extends Phaser.Scene {
     this.muteButton = mute.container.setDepth(20);
     this.muteIcon = mute.icon;
 
-    this.controls = addText(
-      this,
-      0,
-      0,
-      'ARROWS / A D  drive      P  pause      M  mute',
-      14,
-      COLORS.dim,
-    )
+    this.langSwitch = makeLanguageSwitch(this);
+    this.langSwitch.container.setDepth(20);
+
+    this.controls = addText(this, 0, 0, t('menu.controls'), 14, COLORS.dim)
       .setOrigin(0.5)
       .setDepth(12);
 
@@ -114,7 +125,8 @@ export class MenuScene extends Phaser.Scene {
       drawSoundIcon(this.muteIcon, audio.muted);
     });
 
-    this.layout(this.scale.width, this.scale.height);
+    this.applyLanguage();
+    this.unsubLanguage = onLanguageChange(() => this.applyLanguage());
 
     this.introTargets = [
       this.eyebrow,
@@ -137,12 +149,25 @@ export class MenuScene extends Phaser.Scene {
       this.scale.off('resize', this.handleResize, this);
       this.input.keyboard?.off('keydown-ENTER', this.startGame, this);
       this.input.keyboard?.off('keydown-SPACE', this.startGame, this);
+      this.unsubLanguage?.();
+      this.unsubLanguage = null;
       gsap.killTweensOf(this.introTargets);
       this.backdrop.destroy();
     });
   }
 
   private handleResize(): void {
+    this.layout(this.scale.width, this.scale.height);
+  }
+
+  private applyLanguage(): void {
+    this.eyebrow.setText(t('menu.eyebrow'));
+    this.title.setText(t('menu.title'));
+    this.accentLine.setText(t('menu.subtitle'));
+    this.tagline.setText(t('menu.tagline'));
+    this.playUI.setLabel(t('menu.play'));
+    this.controls.setText(t('menu.controls'));
+    this.langSwitch.refresh();
     this.layout(this.scale.width, this.scale.height);
   }
 
@@ -159,7 +184,7 @@ export class MenuScene extends Phaser.Scene {
 
     const best = loadBestDistance();
     this.bestText
-      .setText(best > 0 ? `BEST  ${best} m` : 'NO RUNS YET')
+      .setText(best > 0 ? t('menu.best', { meters: best }) : t('menu.noRuns'))
       .setPosition(width / 2, height * 0.4);
     const bw = Math.max(170, this.bestText.width + 54);
     this.bestPanel.clear();
@@ -170,6 +195,7 @@ export class MenuScene extends Phaser.Scene {
 
     this.play.setPosition(width / 2, height * 0.52);
     this.muteButton.setPosition(width - 40, 38);
+    this.langSwitch.container.setPosition(58, 38);
 
     const groundY = height * 0.86;
     const crest = (x: number): number => {

@@ -5,6 +5,7 @@ import { Terrain } from '../Terrain';
 import { Vehicle, HEAD_RADIUS, WHEEL_RADIUS } from '../Vehicle';
 import { TEX, COIN_TEX_SIZE, FUEL_TEX_W, FUEL_TEX_H } from '../textures';
 import { audio } from '../audio';
+import { onLanguageChange, t, type TranslationKey } from '../i18n';
 import { loadBestDistance, saveBestDistance } from '../save';
 import {
   COLORS,
@@ -14,6 +15,8 @@ import {
   drawSoundIcon,
   makeButton,
   makeIconButton,
+  makeLanguageSwitch,
+  type LanguageSwitch,
 } from '../ui';
 
 type RunState = 'run' | 'paused' | 'over';
@@ -116,9 +119,11 @@ export class GameScene extends Phaser.Scene {
   private overlayLayer: Phaser.GameObjects.Container | null = null;
   private overlayKind: 'pause' | 'over' | null = null;
   private overlayTween: gsap.core.Tween | null = null;
-  private overTitle = 'WRECKED';
-  private overCause = '';
+  private overTitleKey: TranslationKey = 'over.wrecked';
+  private overCauseKey: TranslationKey = 'over.causeRoof';
   private overNewBest = false;
+  private langSwitch!: LanguageSwitch;
+  private unsubLanguage: (() => void) | null = null;
   private gsapTweens: gsap.core.Tween[] = [];
 
   constructor() {
@@ -146,6 +151,8 @@ export class GameScene extends Phaser.Scene {
     this.wasAirborne = false;
     this.overlayLayer = null;
     this.overlayKind = null;
+    this.overTitleKey = 'over.wrecked';
+    this.overCauseKey = 'over.causeRoof';
     this.gsapTweens = [];
 
     this.backdrop = new Backdrop(this, 0);
@@ -207,6 +214,7 @@ export class GameScene extends Phaser.Scene {
 
     this.scale.on('resize', this.handleResize, this);
     this.input.on('pointerup', this.handlePointerUp, this);
+    this.unsubLanguage = onLanguageChange(() => this.applyLanguage());
 
     this.input.keyboard?.addCapture([
       Phaser.Input.Keyboard.KeyCodes.LEFT,
@@ -304,21 +312,21 @@ export class GameScene extends Phaser.Scene {
     this.hud = this.add.container(0, 0).setScrollFactor(0).setDepth(100);
 
     this.leftPanel = this.add.graphics();
-    this.distanceText = addText(this, 0, 0, '0 m', 32, COLORS.ink);
-    this.bestText = addText(this, 0, 0, 'BEST  0 m', 12, COLORS.dim);
-    this.speedText = addText(this, 0, 0, '0 km/h', 13, COLORS.dim);
+    this.distanceText = addText(this, 0, 0, t('unit.meters', { meters: 0 }), 32, COLORS.ink);
+    this.bestText = addText(this, 0, 0, t('hud.best', { meters: 0 }), 12, COLORS.dim);
+    this.speedText = addText(this, 0, 0, t('hud.speed', { kmh: 0 }), 13, COLORS.dim);
 
-    const distLabel = addText(this, 0, 0, 'DISTANCE', 10, COLORS.accent);
+    const distLabel = addText(this, 0, 0, t('hud.distance'), 10, COLORS.accent);
     distLabel.setName('distLabel');
 
     this.fuelPanel = this.add.graphics();
     this.fuelGfx = this.add.graphics();
-    this.fuelLabel = addText(this, 0, 0, 'FUEL', 11, COLORS.dim);
+    this.fuelLabel = addText(this, 0, 0, t('hud.fuel'), 11, COLORS.dim);
 
     this.coinPanel = this.add.graphics();
     this.coinIcon = this.add.image(0, 0, TEX.coin).setDisplaySize(26, 26);
     this.coinText = addText(this, 0, 0, '0', 22, COLORS.ink);
-    this.scoreText = addText(this, 0, 0, 'PTS 0', 12, COLORS.dim);
+    this.scoreText = addText(this, 0, 0, t('hud.points', { points: 0 }), 12, COLORS.dim);
 
     const pause = makeIconButton(this, 44, drawPauseIcon, () => this.togglePause());
     this.pauseButton = pause.container;
@@ -331,14 +339,9 @@ export class GameScene extends Phaser.Scene {
     this.muteButton = mute.container;
     this.muteIcon = mute.icon;
 
-    this.hintText = addText(
-      this,
-      0,
-      0,
-      'HOLD PEDALS OR  → / D  ·  ← / A     P  PAUSE     M  MUTE',
-      12,
-      COLORS.dim,
-    ).setOrigin(0.5);
+    this.hintText = addText(this, 0, 0, t('hud.hint'), 12, COLORS.dim).setOrigin(0.5);
+
+    this.langSwitch = makeLanguageSwitch(this);
 
     this.gasPedal = this.buildPedal('gas');
     this.brakePedal = this.buildPedal('brake');
@@ -358,6 +361,7 @@ export class GameScene extends Phaser.Scene {
       this.scoreText,
       this.pauseButton,
       this.muteButton,
+      this.langSwitch.container,
       this.hintText,
       this.gasPedal.container,
       this.brakePedal.container,
@@ -367,7 +371,7 @@ export class GameScene extends Phaser.Scene {
   private buildPedal(kind: 'gas' | 'brake'): Pedal {
     const graphics = this.add.graphics();
     const arrow = addText(this, 0, -9, kind === 'gas' ? '→' : '←', 30, COLORS.ink).setOrigin(0.5);
-    const label = addText(this, 0, 20, kind === 'gas' ? 'GAS' : 'BRAKE', 11, COLORS.dim).setOrigin(
+    const label = addText(this, 0, 20, kind === 'gas' ? t('hud.gas') : t('hud.brake'), 11, COLORS.dim).setOrigin(
       0.5,
     );
     const container = this.add
@@ -450,6 +454,7 @@ export class GameScene extends Phaser.Scene {
 
     this.pauseButton.setPosition(w - margin - 22, margin + 22);
     this.muteButton.setPosition(w - margin - 22 - 54, margin + 22);
+    this.langSwitch.container.setPosition(w - margin - 42, margin + 66 + 72 + 16);
 
     const coinW = narrow ? 128 : 152;
     const coinX = w - margin - coinW;
@@ -480,12 +485,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateHud(): void {
-    this.distanceText.setText(`${Math.floor(this.maxDistance)} m`);
-    this.bestText.setText(`BEST  ${this.bestDistance} m`);
+    this.distanceText.setText(t('unit.meters', { meters: Math.floor(this.maxDistance) }));
+    this.bestText.setText(t('hud.best', { meters: this.bestDistance }));
     const kmh = Math.round(this.vehicle.speed * KMH_PER_SPEED);
-    this.speedText.setText(`${kmh} km/h`);
+    this.speedText.setText(t('hud.speed', { kmh }));
     this.coinText.setText(String(this.coinsCollected));
-    this.scoreText.setText(`PTS ${this.points}`);
+    this.scoreText.setText(t('hud.points', { points: this.points }));
 
     const ratio = Phaser.Math.Clamp(this.fuel / MAX_FUEL, 0, 1);
     const color = ratio > 0.5 ? 0x5be08a : ratio > 0.25 ? 0xffd35c : 0xff5a5a;
@@ -502,6 +507,28 @@ export class GameScene extends Phaser.Scene {
     g.strokeRoundedRect(rect.x, rect.y, rect.w, rect.h, rect.h / 2);
 
     this.fuelLabel.setColor(ratio <= 0.25 ? COLORS.red : COLORS.dim);
+  }
+
+  private applyLanguage(): void {
+    const distLabel = this.hud.getByName('distLabel') as Phaser.GameObjects.Text | null;
+    distLabel?.setText(t('hud.distance'));
+    this.fuelLabel.setText(t('hud.fuel'));
+    this.hintText.setText(t('hud.hint'));
+    this.gasPedal.label.setText(t('hud.gas'));
+    this.brakePedal.label.setText(t('hud.brake'));
+    this.langSwitch.refresh();
+    this.updateHud();
+
+    const kind = this.overlayKind;
+    if (!kind) return;
+    this.time.delayedCall(0, () => {
+      if (this.overlayKind !== kind) return;
+      const wasPaused = this.state === 'paused';
+      const wasOver = this.state === 'over';
+      this.destroyOverlay();
+      if (kind === 'pause' && wasPaused) this.buildPauseOverlay();
+      if (kind === 'over' && wasOver) this.buildGameOverOverlay();
+    });
   }
 
   private toggleMute(): void {
@@ -544,7 +571,7 @@ export class GameScene extends Phaser.Scene {
     this.scene.start('Menu');
   }
 
-  private endRun(cause: string, title = 'WRECKED', silent = false): void {
+  private endRun(cause: TranslationKey, title: TranslationKey = 'over.wrecked', silent = false): void {
     if (this.state !== 'run' && this.state !== 'paused') return;
     if (this.state === 'paused') this.destroyOverlay();
     if (this.state === 'paused') this.matter.world.resume();
@@ -563,8 +590,8 @@ export class GameScene extends Phaser.Scene {
       this.bestDistance = Math.floor(this.maxDistance);
       saveBestDistance(this.bestDistance);
     }
-    this.overTitle = title;
-    this.overCause = cause;
+    this.overTitleKey = title;
+    this.overCauseKey = cause;
     this.overNewBest = newBest;
 
     this.time.delayedCall(700, () => {
@@ -580,7 +607,7 @@ export class GameScene extends Phaser.Scene {
     for (const pair of event.pairs) {
       const labels = [pair.bodyA.label, pair.bodyB.label];
       if (labels.includes('chassis') && labels.includes('terrain')) {
-        this.endRun('The car landed on its roof.');
+        this.endRun('over.causeRoof');
         return;
       }
     }
@@ -590,11 +617,11 @@ export class GameScene extends Phaser.Scene {
     const head = this.vehicle.headWorld();
     const ground = this.terrain.heightAt(head.x);
     if (head.y + HEAD_RADIUS * 0.72 >= ground) {
-      this.endRun('The driver hit the rocks.');
+      this.endRun('over.causeHead');
       return;
     }
     if (this.grounded && Math.abs(Phaser.Math.Angle.Wrap(this.vehicle.angle)) > 2.35) {
-      this.endRun('The car flipped over.');
+      this.endRun('over.causeFlipped');
     }
   }
 
@@ -603,7 +630,7 @@ export class GameScene extends Phaser.Scene {
     const burn = 0.5 + (gas ? 2.6 : 0) + (brake ? 0.9 : 0);
     this.fuel = Math.max(0, this.fuel - burn * dt);
     if (this.fuel === 0) {
-      this.endRun('The tank ran dry. Grab more cans next run.', 'OUT OF FUEL', true);
+      this.endRun('over.causeFuel', 'over.outOfFuel', true);
     }
   }
 
@@ -617,7 +644,7 @@ export class GameScene extends Phaser.Scene {
       while (this.airFlipsAwarded < flips) {
         this.airFlipsAwarded += 1;
         this.points += 150;
-        this.popup('FLIP!  +150', COLORS.accent, this.vehicle.x, this.vehicle.y - 96, 26);
+        this.popup(t('popup.flip'), COLORS.accent, this.vehicle.x, this.vehicle.y - 96, 26);
         audio.play('flip');
       }
     } else if (this.wasAirborne) {
@@ -625,7 +652,7 @@ export class GameScene extends Phaser.Scene {
         const bonus = Math.round(this.airTime * 24);
         this.points += bonus;
         this.popup(
-          `AIR ${this.airTime.toFixed(1)}s  +${bonus}`,
+          t('popup.air', { seconds: this.airTime.toFixed(1), bonus }),
           COLORS.green,
           this.vehicle.x,
           this.vehicle.y - 130,
@@ -938,7 +965,7 @@ export class GameScene extends Phaser.Scene {
       this.fuel = Math.min(MAX_FUEL, this.fuel + FUEL_CAN_VALUE);
       audio.play('fuel');
       this.sparkle.emitParticleAt(can.x, can.y, 14);
-      this.popup('+FUEL', COLORS.green, can.x, can.y - 40, 20);
+      this.popup(t('popup.fuel'), COLORS.green, can.x, can.y - 40, 20);
       can.sprite.destroy();
       can.glow.destroy();
       this.fuelCans.splice(i, 1);
@@ -1026,6 +1053,18 @@ export class GameScene extends Phaser.Scene {
     return { layer, panel, cx, cy };
   }
 
+  private addOverlayLanguageSwitch(
+    layer: Phaser.GameObjects.Container,
+    cx: number,
+    cy: number,
+    panelW: number,
+    panelH: number,
+  ): void {
+    const switcher = makeLanguageSwitch(this);
+    switcher.container.setPosition(cx + panelW / 2 - 52, cy - panelH / 2 + 26);
+    layer.add(switcher.container);
+  }
+
   private buildPauseOverlay(): void {
     this.destroyOverlay();
     this.overlayKind = 'pause';
@@ -1035,31 +1074,26 @@ export class GameScene extends Phaser.Scene {
     const panelH = Math.min(348, h - 60);
     const { layer, cx, cy } = this.overlayBase(w, h, panelW, panelH);
 
-    const title = addText(this, cx, cy - panelH * 0.33, 'PAUSED', 34, COLORS.ink).setOrigin(0.5);
-    const sub = addText(
-      this,
-      cx,
-      cy - panelH * 0.25,
-      'The hills are not going anywhere.',
-      14,
-      COLORS.dim,
-    ).setOrigin(0.5);
+    const title = addText(this, cx, cy - panelH * 0.33, t('pause.title'), 34, COLORS.ink).setOrigin(0.5);
+    const sub = addText(this, cx, cy - panelH * 0.25, t('pause.subtitle'), 14, COLORS.dim).setOrigin(
+      0.5,
+    );
     layer.add([title, sub]);
 
     const buttonH = Math.min(54, panelH * 0.16);
-    const resume = makeButton(this, 'RESUME', () => this.resumeRun(), {
+    const resume = makeButton(this, t('pause.resume'), () => this.resumeRun(), {
       width: Math.min(250, panelW - 60),
       height: buttonH,
     });
     resume.container.setPosition(cx, cy - panelH * 0.05);
-    const restart = makeButton(this, 'RESTART RUN', () => this.restartRun(), {
+    const restart = makeButton(this, t('pause.restart'), () => this.restartRun(), {
       width: Math.min(250, panelW - 60),
       height: buttonH,
       tone: 'ghost',
       fontSize: 18,
     });
     restart.container.setPosition(cx, cy + panelH * 0.15);
-    const menu = makeButton(this, 'MAIN MENU', () => this.goToMenu(), {
+    const menu = makeButton(this, t('pause.menu'), () => this.goToMenu(), {
       width: Math.min(250, panelW - 60),
       height: buttonH,
       tone: 'ghost',
@@ -1068,8 +1102,11 @@ export class GameScene extends Phaser.Scene {
     menu.container.setPosition(cx, cy + panelH * 0.35);
     layer.add([resume.container, restart.container, menu.container]);
 
-    const hint = addText(this, cx, cy + panelH * 0.45, 'P / ESC resume', 12, COLORS.dim).setOrigin(0.5);
+    const hint = addText(this, cx, cy + panelH * 0.45, t('pause.hint'), 12, COLORS.dim).setOrigin(
+      0.5,
+    );
     layer.add(hint);
+    this.addOverlayLanguageSwitch(layer, cx, cy, panelW, panelH);
   }
 
   private buildGameOverOverlay(): void {
@@ -1081,20 +1118,25 @@ export class GameScene extends Phaser.Scene {
     const panelH = Math.min(452, h - 48);
     const { layer, cx, cy } = this.overlayBase(w, h, panelW, panelH);
 
-    const titleColor = this.overTitle === 'OUT OF FUEL' ? COLORS.accent : COLORS.red;
-    const title = addText(this, cx, cy - panelH * 0.4, this.overTitle, 34, titleColor).setOrigin(0.5);
-    const cause = addText(this, cx, cy - panelH * 0.325, this.overCause, 14, COLORS.dim).setOrigin(
+    const titleColor = this.overTitleKey === 'over.outOfFuel' ? COLORS.accent : COLORS.red;
+    const title = addText(this, cx, cy - panelH * 0.4, t(this.overTitleKey), 34, titleColor).setOrigin(
+      0.5,
+    );
+    const cause = addText(this, cx, cy - panelH * 0.325, t(this.overCauseKey), 14, COLORS.dim).setOrigin(
       0.5,
     );
     layer.add([title, cause]);
 
+    const meters = Math.floor(this.maxDistance);
     const rows: { label: string; value: string; accent?: boolean }[] = [
-      { label: 'DISTANCE', value: `${Math.floor(this.maxDistance)} m` },
-      { label: 'COINS', value: `${this.coinsCollected}` },
-      { label: 'POINTS', value: `${this.points}` },
+      { label: t('over.distance'), value: t('unit.meters', { meters }) },
+      { label: t('over.coins'), value: `${this.coinsCollected}` },
+      { label: t('over.points'), value: `${this.points}` },
       {
-        label: 'BEST',
-        value: this.overNewBest ? `${this.bestDistance} m  NEW BEST` : `${this.bestDistance} m`,
+        label: t('over.best'),
+        value: this.overNewBest
+          ? t('over.newBest', { meters: this.bestDistance })
+          : t('unit.meters', { meters: this.bestDistance }),
         accent: this.overNewBest,
       },
     ];
@@ -1116,12 +1158,12 @@ export class GameScene extends Phaser.Scene {
     });
 
     const buttonH = Math.min(54, panelH * 0.13);
-    const restart = makeButton(this, 'RESTART', () => this.restartRun(), {
+    const restart = makeButton(this, t('over.restart'), () => this.restartRun(), {
       width: Math.min(260, panelW - 60),
       height: buttonH,
     });
     restart.container.setPosition(cx, cy + panelH * 0.235);
-    const menu = makeButton(this, 'MAIN MENU', () => this.goToMenu(), {
+    const menu = makeButton(this, t('over.menu'), () => this.goToMenu(), {
       width: Math.min(260, panelW - 60),
       height: buttonH,
       tone: 'ghost',
@@ -1130,10 +1172,11 @@ export class GameScene extends Phaser.Scene {
     menu.container.setPosition(cx, cy + panelH * 0.375);
     layer.add([restart.container, menu.container]);
 
-    const hint = addText(this, cx, cy + panelH * 0.465, 'ENTER / R restart', 12, COLORS.dim).setOrigin(
+    const hint = addText(this, cx, cy + panelH * 0.465, t('over.hint'), 12, COLORS.dim).setOrigin(
       0.5,
     );
     layer.add(hint);
+    this.addOverlayLanguageSwitch(layer, cx, cy, panelW, panelH);
   }
 
   /* ---------------------------------------------------------------- */
@@ -1156,6 +1199,8 @@ export class GameScene extends Phaser.Scene {
   private handleShutdown(): void {
     this.scale.off('resize', this.handleResize, this);
     this.input.off('pointerup', this.handlePointerUp, this);
+    this.unsubLanguage?.();
+    this.unsubLanguage = null;
     this.destroyOverlay();
     for (const tween of this.gsapTweens) tween.kill();
     this.gsapTweens = [];

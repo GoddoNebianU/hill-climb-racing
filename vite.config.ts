@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  // Relative asset URLs so the project can be served from a GitHub Pages subpath.
+  base: './',
   server: {
     port: 5173,
     host: true,
