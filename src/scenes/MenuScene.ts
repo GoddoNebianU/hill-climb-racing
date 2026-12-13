@@ -1,0 +1,243 @@
+import Phaser from 'phaser';
+import gsap from 'gsap';
+import { Backdrop } from '../Backdrop';
+import { audio } from '../audio';
+import { loadBestDistance } from '../save';
+import { CAR_TEX_H, CAR_TEX_W, HEAD_TEX_SIZE, TEX, WHEEL_TEX_SIZE } from '../textures';
+import { COLORS, addText, drawSoundIcon, makeButton, makeIconButton } from '../ui';
+
+const HERO_SCALE = 1.3;
+
+export class MenuScene extends Phaser.Scene {
+  private backdrop!: Backdrop;
+  private title!: Phaser.GameObjects.Text;
+  private accentLine!: Phaser.GameObjects.Text;
+  private eyebrow!: Phaser.GameObjects.Text;
+  private tagline!: Phaser.GameObjects.Text;
+  private bestText!: Phaser.GameObjects.Text;
+  private bestPanel!: Phaser.GameObjects.Graphics;
+  private controls!: Phaser.GameObjects.Text;
+  private ground!: Phaser.GameObjects.Graphics;
+  private car!: Phaser.GameObjects.Image;
+  private head!: Phaser.GameObjects.Image;
+  private wheels: Phaser.GameObjects.Image[] = [];
+  private play!: Phaser.GameObjects.Container;
+  private muteButton!: Phaser.GameObjects.Container;
+  private muteIcon!: Phaser.GameObjects.Graphics;
+  private scroll = 0;
+  private heroSpin = 0;
+  private starting = false;
+  private introTargets: Phaser.GameObjects.GameObject[] = [];
+
+  constructor() {
+    super('Menu');
+  }
+
+  create(): void {
+    this.starting = false;
+    this.scroll = 0;
+    this.backdrop = new Backdrop(this, 0);
+
+    this.ground = this.add.graphics().setDepth(5);
+
+    this.car = this.add.image(0, 0, TEX.car).setDepth(7);
+    this.wheels = [
+      this.add.image(0, 0, TEX.wheel).setDepth(6),
+      this.add.image(0, 0, TEX.wheel).setDepth(6),
+    ];
+    this.head = this.add.image(0, 0, TEX.head).setDepth(9);
+
+    this.eyebrow = addText(this, 0, 0, 'ENDLESS OFF-ROAD', 15, COLORS.accent).setOrigin(0.5).setDepth(10);
+    this.title = this.add
+      .text(0, 0, 'HILL CLIMB', {
+        fontFamily: '"Trebuchet MS", "Segoe UI", system-ui, sans-serif',
+        fontStyle: 'bold',
+        color: COLORS.ink,
+        resolution: Math.min(2, window.devicePixelRatio || 1),
+      })
+      .setOrigin(0.5)
+      .setDepth(10);
+    this.title.setShadow(0, 6, 'rgba(0, 0, 0, 0.55)', 12, true, true);
+
+    this.accentLine = this.add
+      .text(0, 0, 'D A S H', {
+        fontFamily: '"Trebuchet MS", "Segoe UI", system-ui, sans-serif',
+        fontStyle: 'bold',
+        color: COLORS.accent,
+        resolution: Math.min(2, window.devicePixelRatio || 1),
+      })
+      .setOrigin(0.5)
+      .setDepth(10);
+    this.accentLine.setShadow(0, 4, 'rgba(0, 0, 0, 0.45)', 8, true, true);
+
+    this.bestPanel = this.add.graphics().setDepth(11);
+    this.bestText = addText(this, 0, 0, '', 18, COLORS.ink).setOrigin(0.5).setDepth(12);
+
+    this.tagline = addText(this, 0, 0, 'How far can you climb?', 16, COLORS.dim).setOrigin(0.5).setDepth(10);
+
+    const play = makeButton(this, 'START ENGINE', () => this.startGame(), {
+      width: 260,
+      height: 62,
+      fontSize: 21,
+    });
+    this.play = play.container;
+    this.play.setDepth(20);
+
+    const mute = makeIconButton(
+      this,
+      46,
+      (g) => drawSoundIcon(g, audio.muted),
+      () => {
+        audio.toggleMute();
+        drawSoundIcon(this.muteIcon, audio.muted);
+      },
+    );
+    this.muteButton = mute.container.setDepth(20);
+    this.muteIcon = mute.icon;
+
+    this.controls = addText(
+      this,
+      0,
+      0,
+      'ARROWS / A D  drive      P  pause      M  mute',
+      14,
+      COLORS.dim,
+    )
+      .setOrigin(0.5)
+      .setDepth(12);
+
+    this.scale.on('resize', this.handleResize, this);
+    this.input.keyboard?.on('keydown-ENTER', this.startGame, this);
+    this.input.keyboard?.on('keydown-SPACE', this.startGame, this);
+    this.input.keyboard?.on('keydown-M', () => {
+      audio.toggleMute();
+      drawSoundIcon(this.muteIcon, audio.muted);
+    });
+
+    this.layout(this.scale.width, this.scale.height);
+
+    this.introTargets = [
+      this.eyebrow,
+      this.title,
+      this.accentLine,
+      this.tagline,
+      this.play,
+      this.bestText,
+      this.bestPanel,
+    ];
+    gsap.from(this.introTargets, {
+      alpha: 0,
+      y: '+=16',
+      duration: 0.55,
+      stagger: 0.06,
+      ease: 'power3.out',
+    });
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off('resize', this.handleResize, this);
+      this.input.keyboard?.off('keydown-ENTER', this.startGame, this);
+      this.input.keyboard?.off('keydown-SPACE', this.startGame, this);
+      gsap.killTweensOf(this.introTargets);
+      this.backdrop.destroy();
+    });
+  }
+
+  private handleResize(): void {
+    this.layout(this.scale.width, this.scale.height);
+  }
+
+  private layout(width: number, height: number): void {
+    this.backdrop.layout(width, height);
+
+    const titleSize = Phaser.Math.Clamp(width * 0.084, 30, 76);
+    this.eyebrow.setPosition(width / 2, height * 0.1);
+    this.title.setFontSize(Math.round(titleSize)).setPosition(width / 2, height * 0.175);
+    this.accentLine
+      .setFontSize(Math.round(titleSize * 0.6))
+      .setPosition(width / 2, height * 0.175 + titleSize * 0.82);
+    this.tagline.setPosition(width / 2, height * 0.34);
+
+    const best = loadBestDistance();
+    this.bestText
+      .setText(best > 0 ? `BEST  ${best} m` : 'NO RUNS YET')
+      .setPosition(width / 2, height * 0.4);
+    const bw = Math.max(170, this.bestText.width + 54);
+    this.bestPanel.clear();
+    this.bestPanel.fillStyle(COLORS.panel, 0.6);
+    this.bestPanel.fillRoundedRect(width / 2 - bw / 2, height * 0.4 - 20, bw, 40, 20);
+    this.bestPanel.lineStyle(1.4, 0xffd35c, 0.35);
+    this.bestPanel.strokeRoundedRect(width / 2 - bw / 2, height * 0.4 - 20, bw, 40, 20);
+
+    this.play.setPosition(width / 2, height * 0.52);
+    this.muteButton.setPosition(width - 40, 38);
+
+    const groundY = height * 0.86;
+    const crest = (x: number): number => {
+      const dx = (x - width / 2) / Math.max(width, 1);
+      return groundY - 26 * Math.exp(-(dx * dx) / 0.045) + Math.sin(dx * 9) * 5;
+    };
+
+    const g = this.ground;
+    g.clear();
+    g.fillStyle(0x0c1e24, 1);
+    g.beginPath();
+    g.moveTo(0, crest(0));
+    for (let x = 0; x <= width; x += 18) g.lineTo(x, crest(x));
+    g.lineTo(width, height);
+    g.lineTo(0, height);
+    g.closePath();
+    g.fillPath();
+
+    g.lineStyle(7, 0x275b45, 1);
+    g.beginPath();
+    g.moveTo(0, crest(0));
+    for (let x = 0; x <= width; x += 18) g.lineTo(x, crest(x));
+    g.strokePath();
+
+    g.lineStyle(2.5, 0x6ee7a4, 0.85);
+    g.beginPath();
+    g.moveTo(0, crest(0) - 3);
+    for (let x = 0; x <= width; x += 18) g.lineTo(x, crest(x) - 3);
+    g.strokePath();
+
+    this.heroBase = { x: width / 2, y: crest(width / 2) - 40 * HERO_SCALE };
+    this.renderHero(0);
+
+    this.controls.setPosition(width / 2, height - 26);
+  }
+
+  private heroBase = { x: 0, y: 0 };
+
+  private renderHero(bob: number): void {
+    const scale = HERO_SCALE;
+    const { x, y } = this.heroBase;
+    const cy = y + bob;
+
+    this.car.setDisplaySize(CAR_TEX_W * scale, CAR_TEX_H * scale).setPosition(x, cy);
+    this.head.setDisplaySize(HEAD_TEX_SIZE * scale, HEAD_TEX_SIZE * scale).setPosition(x - 14 * scale, cy - 27 * scale);
+    this.wheels[0]
+      .setDisplaySize(WHEEL_TEX_SIZE * scale, WHEEL_TEX_SIZE * scale)
+      .setPosition(x - 36 * scale, cy + 16 * scale)
+      .setRotation(this.heroSpin);
+    this.wheels[1]
+      .setDisplaySize(WHEEL_TEX_SIZE * scale, WHEEL_TEX_SIZE * scale)
+      .setPosition(x + 36 * scale, cy + 16 * scale)
+      .setRotation(this.heroSpin);
+  }
+
+  private startGame(): void {
+    if (this.starting) return;
+    this.starting = true;
+    audio.unlock();
+    this.scene.start('Game');
+  }
+
+  update(time: number, delta: number): void {
+    this.scroll += delta * 0.035;
+    this.backdrop.update(this.scroll, delta, 0.7);
+
+    this.heroSpin += delta * 0.0016;
+    const bob = Math.sin(time * 0.0018) * 4;
+    this.renderHero(bob);
+  }
+}
