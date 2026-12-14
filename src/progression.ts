@@ -1,157 +1,40 @@
 /**
- * Pure progression model: garage economy, vehicle specs, stage records and run
- * settlement. No DOM or Phaser imports, so the balance rules stay unit-testable.
+ * Pure progression model: garage economy, campaign records, stage records and
+ * run settlement. No DOM or Phaser imports, so the balance rules stay
+ * unit-testable.
  */
 
 import {
-  STAGE_IDS,
-  isStageId,
-  isStageUnlocked,
-  stageById,
-  type StageId,
-} from './stages';
+  CHAPTER_IDS,
+  LEVEL_IDS,
+  CHAPTERS,
+  isChapterUnlocked,
+  isLevelId,
+  isLevelUnlocked,
+  levelById,
+  missionRecord,
+  nextPlayableLevel,
+  recordMission,
+  type LevelDef,
+  type MissionState,
+} from './chapters';
+import { STAGE_IDS, isStageId, isStageUnlocked, stageById, type StageId } from './stages';
+import {
+  ENGINE_TORQUE,
+  MAX_UPGRADE_LEVEL,
+  SUSPENSION_STIFFNESS_SCALE,
+  VEHICLE_IDS,
+  WHEEL_RADIUS_SCALE,
+  clampLevel,
+  isVehicleId,
+  type UpgradeKind,
+  type VehicleId,
+} from './vehicles';
+import { isWorldId, type WorldId } from './worlds';
 
-export const UPGRADE_KINDS = ['engine', 'wheels', 'suspension'] as const;
-export type UpgradeKind = (typeof UPGRADE_KINDS)[number];
-
-export const MAX_UPGRADE_LEVEL = 3;
 export const UPGRADE_COSTS = [150, 400, 900] as const;
 
-/** Torque multiplier per engine level (0..3). */
-export const ENGINE_TORQUE = [1, 1.1, 1.25, 1.45] as const;
-/** Wheel radius multiplier per wheel level. */
-export const WHEEL_RADIUS_SCALE = [1, 1.05, 1.1, 1.15] as const;
-/** Suspension stiffness multiplier per suspension level. */
-export const SUSPENSION_STIFFNESS_SCALE = [1, 1.1, 1.2, 1.3] as const;
-
-export const BASE_WHEEL_RADIUS = 21;
-export const BASE_CHASSIS_DENSITY = 0.0017;
-export const BASE_WHEEL_DENSITY = 0.0028;
-export const BASE_SUSPENSION_STIFFNESS = 0.3;
-/** Target cruise speed for the jeep, in world px per physics step. */
-export const BASE_TOP_SPEED = 10.6;
-
-export const VEHICLE_IDS = ['jeep', 'pickup', 'buggy', 'monster', 'rally'] as const;
-export type VehicleId = (typeof VEHICLE_IDS)[number];
-
-export function isVehicleId(value: unknown): value is VehicleId {
-  return typeof value === 'string' && (VEHICLE_IDS as readonly string[]).includes(value);
-}
-
-export interface VehicleRatings {
-  power: number;
-  grip: number;
-  air: number;
-}
-
-export interface VehicleDef {
-  /** Long chassis box in world pixels; art matches it exactly. */
-  bodyW: number;
-  bodyH: number;
-  /** Half the axle track, in world pixels. */
-  axleX: number;
-  wheelRadius: number;
-  /** Wheel centre below the chassis centre. */
-  wheelDrop: number;
-  headX: number;
-  headY: number;
-  /** Density multiplier applied to chassis and wheels. */
-  mass: number;
-  /** Target cruise speed, in world px per physics step. */
-  topSpeed: number;
-  /** Engine strength; scales acceleration and low-speed pull. */
-  torque: number;
-  /** Mid-air rotation authority; lower means harder to flip. */
-  airControl: number;
-  /** Baseline suspension stiffness multiplier. */
-  suspension: number;
-  /** Tyre grip multiplier. */
-  grip: number;
-  ratings: VehicleRatings;
-}
-
-export const VEHICLES: Record<VehicleId, VehicleDef> = {
-  jeep: {
-    bodyW: 176,
-    bodyH: 42,
-    axleX: 66,
-    wheelRadius: 21,
-    wheelDrop: 28,
-    headX: -22,
-    headY: -31,
-    mass: 1,
-    topSpeed: BASE_TOP_SPEED,
-    torque: 1,
-    airControl: 1,
-    suspension: 1,
-    grip: 1,
-    ratings: { power: 3, grip: 3, air: 3 },
-  },
-  pickup: {
-    bodyW: 196,
-    bodyH: 46,
-    axleX: 74,
-    wheelRadius: 23,
-    wheelDrop: 30,
-    headX: -6,
-    headY: -22,
-    mass: 1.2,
-    topSpeed: BASE_TOP_SPEED * 0.92,
-    torque: 1.12,
-    airControl: 0.8,
-    suspension: 1.15,
-    grip: 1.06,
-    ratings: { power: 3, grip: 4, air: 2 },
-  },
-  buggy: {
-    bodyW: 156,
-    bodyH: 36,
-    axleX: 58,
-    wheelRadius: 25,
-    wheelDrop: 22,
-    headX: -14,
-    headY: -28,
-    mass: 0.82,
-    topSpeed: BASE_TOP_SPEED * 1.03,
-    torque: 0.96,
-    airControl: 1.25,
-    suspension: 0.82,
-    grip: 0.94,
-    ratings: { power: 3, grip: 2, air: 5 },
-  },
-  monster: {
-    bodyW: 184,
-    bodyH: 52,
-    axleX: 70,
-    wheelRadius: 33,
-    wheelDrop: 34,
-    headX: -12,
-    headY: -22,
-    mass: 1.5,
-    topSpeed: BASE_TOP_SPEED * 0.84,
-    torque: 1.3,
-    airControl: 0.72,
-    suspension: 1.3,
-    grip: 1.18,
-    ratings: { power: 5, grip: 5, air: 1 },
-  },
-  rally: {
-    bodyW: 168,
-    bodyH: 34,
-    axleX: 64,
-    wheelRadius: 18,
-    wheelDrop: 20,
-    headX: -8,
-    headY: -18,
-    mass: 0.72,
-    topSpeed: BASE_TOP_SPEED * 1.15,
-    torque: 0.9,
-    airControl: 1.1,
-    suspension: 0.9,
-    grip: 0.98,
-    ratings: { power: 4, grip: 3, air: 4 },
-  },
-};
+export type ProgressMode = 'level' | 'endless';
 
 export interface ProgressData {
   totalCoins: number;
@@ -160,24 +43,10 @@ export interface ProgressData {
   bests: Record<VehicleId, number>;
   stage: StageId;
   stageBests: Record<StageId, number>;
-}
-
-export interface VehicleSpec {
-  id: VehicleId;
-  bodyW: number;
-  bodyH: number;
-  wheelRadius: number;
-  axleX: number;
-  wheelDrop: number;
-  headX: number;
-  headY: number;
-  chassisDensity: number;
-  wheelDensity: number;
-  suspensionStiffness: number;
-  torque: number;
-  topSpeed: number;
-  airControl: number;
-  grip: number;
+  mode: ProgressMode;
+  chapter: WorldId;
+  level: string;
+  missions: MissionState;
 }
 
 export interface RunTally {
@@ -193,11 +62,15 @@ export interface BankResult {
 }
 
 function emptyVehicleBests(): Record<VehicleId, number> {
-  return { jeep: 0, pickup: 0, buggy: 0, monster: 0, rally: 0 };
+  return Object.fromEntries(VEHICLE_IDS.map((id) => [id, 0])) as Record<VehicleId, number>;
 }
 
 function emptyStageBests(): Record<StageId, number> {
-  return { meadows: 0, dunes: 0, canyon: 0, alpine: 0, volcano: 0 };
+  return Object.fromEntries(STAGE_IDS.map((id) => [id, 0])) as Record<StageId, number>;
+}
+
+function emptyMissions(): MissionState {
+  return {};
 }
 
 export function createDefaultProgress(): ProgressData {
@@ -208,12 +81,11 @@ export function createDefaultProgress(): ProgressData {
     bests: emptyVehicleBests(),
     stage: 'meadows',
     stageBests: emptyStageBests(),
+    mode: 'level',
+    chapter: 'earth',
+    level: 'earth-1',
+    missions: emptyMissions(),
   };
-}
-
-export function clampLevel(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(MAX_UPGRADE_LEVEL, Math.floor(value)));
 }
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -229,7 +101,23 @@ function positiveMeters(value: unknown): number {
   return Math.max(0, Math.floor(finiteOr(value, 0)));
 }
 
-/** Repairs partial, corrupt or pre-economy saves without discarding progress. */
+function normalizeMissions(raw: unknown): MissionState {
+  const data = record(raw);
+  const missions: MissionState = {};
+  for (const id of LEVEL_IDS) {
+    const entry = record(data[id]);
+    const best = positiveMeters(entry.best);
+    const medalRaw = Math.floor(finiteOr(entry.medal, 0));
+    const medal = Math.max(0, Math.min(3, medalRaw)) as 0 | 1 | 2 | 3;
+    const seconds = Math.max(0, finiteOr(entry.seconds, 0));
+    if (best > 0 || medal > 0 || seconds > 0) {
+      missions[id] = { best, medal, seconds };
+    }
+  }
+  return missions;
+}
+
+/** Repairs partial, corrupt or pre-campaign saves without discarding progress. */
 export function normalizeProgress(raw: unknown, legacyBest = 0): ProgressData {
   const data = record(raw);
   const upgradesRaw = record(data.upgrades);
@@ -246,6 +134,9 @@ export function normalizeProgress(raw: unknown, legacyBest = 0): ProgressData {
 
   const stage = isStageId(data.stage) ? data.stage : 'meadows';
   const vehicle = isVehicleId(data.vehicle) ? data.vehicle : 'jeep';
+  const level = isLevelId(data.level) ? data.level : 'earth-1';
+  const chapter = isWorldId(data.chapter) ? data.chapter : levelById(level).chapter;
+  const mode = data.mode === 'endless' ? 'endless' : 'level';
 
   return {
     totalCoins: positiveMeters(data.totalCoins),
@@ -260,6 +151,10 @@ export function normalizeProgress(raw: unknown, legacyBest = 0): ProgressData {
     // player may have earned it in a session that was not written back.
     stage,
     stageBests,
+    mode,
+    chapter,
+    level,
+    missions: normalizeMissions(data.missions),
   };
 }
 
@@ -304,7 +199,25 @@ export function setVehicleBest(progress: ProgressData, vehicle: VehicleId, meter
 
 export function selectStage(progress: ProgressData, stage: StageId): ProgressData {
   if (!isStageId(stage)) return progress;
-  return { ...progress, stage };
+  return { ...progress, stage, mode: 'endless' };
+}
+
+export function selectMode(progress: ProgressData, mode: ProgressMode): ProgressData {
+  return { ...progress, mode: mode === 'endless' ? 'endless' : 'level' };
+}
+
+export function selectChapter(progress: ProgressData, chapter: WorldId): ProgressData {
+  return isWorldId(chapter) ? { ...progress, chapter } : progress;
+}
+
+export function selectLevel(progress: ProgressData, levelId: string): ProgressData {
+  if (!isLevelId(levelId)) return progress;
+  const level = levelById(levelId);
+  return { ...progress, mode: 'level', level: level.id, chapter: level.chapter };
+}
+
+export function currentLevel(progress: ProgressData): LevelDef {
+  return levelById(progress.level);
 }
 
 export function isStageUnlockedFor(progress: Pick<ProgressData, 'stageBests'>, stage: StageId): boolean {
@@ -318,34 +231,43 @@ export function setStageBest(progress: ProgressData, stage: StageId, meters: num
   return { ...progress, stageBests: { ...progress.stageBests, [id]: best } };
 }
 
-export function vehicleSpec(progress: ProgressData): VehicleSpec {
-  const def = VEHICLES[isVehicleId(progress.vehicle) ? progress.vehicle : 'jeep'];
-  const engine = clampLevel(progress.upgrades.engine);
-  const wheels = clampLevel(progress.upgrades.wheels);
-  const suspension = clampLevel(progress.upgrades.suspension);
-  const torque = ENGINE_TORQUE[engine] ?? 1;
-
-  return {
-    id: isVehicleId(progress.vehicle) ? progress.vehicle : 'jeep',
-    bodyW: def.bodyW,
-    bodyH: def.bodyH,
-    wheelRadius: def.wheelRadius * (WHEEL_RADIUS_SCALE[wheels] ?? 1),
-    axleX: def.axleX,
-    wheelDrop: def.wheelDrop,
-    headX: def.headX,
-    headY: def.headY,
-    chassisDensity: BASE_CHASSIS_DENSITY * def.mass,
-    wheelDensity: BASE_WHEEL_DENSITY * def.mass,
-    suspensionStiffness: Math.min(
-      0.95,
-      BASE_SUSPENSION_STIFFNESS * (SUSPENSION_STIFFNESS_SCALE[suspension] ?? 1) * def.suspension,
-    ),
-    torque,
-    topSpeed: def.topSpeed * (0.94 + 0.06 * torque),
-    airControl: def.airControl,
-    grip: def.grip,
-  };
+export function isChapterUnlockedFor(
+  progress: Pick<ProgressData, 'missions'>,
+  chapter: WorldId,
+): boolean {
+  return isChapterUnlocked(progress.missions, chapter);
 }
+
+export function isLevelUnlockedFor(
+  progress: Pick<ProgressData, 'missions'>,
+  levelId: string,
+): boolean {
+  return isLevelUnlocked(progress.missions, levelId);
+}
+
+/** Records a finished campaign run and unlocks the next level/chapter. */
+export function recordMissionRun(
+  progress: ProgressData,
+  levelId: string,
+  meters: number,
+  seconds: number,
+): ProgressData {
+  if (!isLevelId(levelId)) return progress;
+  return { ...progress, missions: recordMission(progress.missions, levelId, meters, seconds) };
+}
+
+export function continueLevel(progress: ProgressData): LevelDef {
+  return nextPlayableLevel(progress.missions);
+}
+
+export function missionSummary(
+  progress: Pick<ProgressData, 'missions'>,
+  levelId: string,
+): { best: number; medal: 0 | 1 | 2 | 3; seconds: number } {
+  return missionRecord(progress.missions, levelId);
+}
+
+export const campaignChapters = CHAPTER_IDS.map((id) => CHAPTERS[id]);
 
 export function createRunTally(): RunTally {
   return { coins: 0, banked: false };

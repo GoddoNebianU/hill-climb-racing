@@ -161,6 +161,34 @@ function impactSound(): Float32Array {
   );
 }
 
+function shootSound(): Float32Array {
+  return render(
+    0.18,
+    (t) => {
+      const p = clamp01(t / 0.18);
+      const freq = 960 - 620 * p;
+      const zap = Math.sin(TAU * freq * t) * Math.exp(-t * 16) * 0.5;
+      const fizz = (Math.random() * 2 - 1) * Math.exp(-t * 26) * 0.25;
+      return Math.tanh((zap + fizz) * 1.4);
+    },
+    0.001,
+    0.04,
+  );
+}
+
+function hurtSound(): Float32Array {
+  return render(
+    0.3,
+    (t) => {
+      const thud = Math.sin(TAU * (150 - 70 * clamp01(t / 0.3)) * t) * Math.exp(-t * 8) * 0.85;
+      const rattle = (Math.random() * 2 - 1) * Math.exp(-t * 13) * 0.3;
+      return Math.tanh((thud + rattle) * 1.5);
+    },
+    0.001,
+    0.04,
+  );
+}
+
 function scrapeSound(): Float32Array {
   return render(
     0.2,
@@ -199,7 +227,17 @@ function engineSound(): Float32Array {
 /* Audio manager                                                       */
 /* ------------------------------------------------------------------ */
 
-export type SfxName = 'coin' | 'fuel' | 'crash' | 'click' | 'flip' | 'land' | 'impact' | 'scrape';
+export type SfxName =
+  | 'coin'
+  | 'fuel'
+  | 'crash'
+  | 'click'
+  | 'flip'
+  | 'land'
+  | 'impact'
+  | 'scrape'
+  | 'shoot'
+  | 'hurt';
 
 class AudioManager {
   private sounds: Partial<Record<SfxName, Howl>> = {};
@@ -230,6 +268,8 @@ class AudioManager {
     this.sounds.land = make(landSound(), 0.35);
     this.sounds.impact = make(impactSound(), 0.6);
     this.sounds.scrape = make(scrapeSound(), 0.26);
+    this.sounds.shoot = make(shootSound(), 0.32);
+    this.sounds.hurt = make(hurtSound(), 0.5);
     this.engine = make(engineSound(), 0.3, true);
 
     Howler.mute(this.muted);

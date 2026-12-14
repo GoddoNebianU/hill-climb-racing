@@ -49,11 +49,16 @@ export interface StagePalette {
   sunTint: number;
 }
 
-export interface StageDef {
-  id: StageId;
-  number: number;
+/** Anything the heightfield can render, including campaign levels. */
+export interface TerrainTheme {
+  id: string;
   terrain: StageTerrain;
   palette: StagePalette;
+}
+
+export interface StageDef extends TerrainTheme {
+  id: StageId;
+  number: number;
   unlock: { previous: StageId | null; meters: number };
 }
 
@@ -320,7 +325,7 @@ function smoothstep(t: number): number {
  * physics slabs, so tests can assert stage shape without a browser.
  */
 export function profileHeight(
-  stage: StageDef,
+  stage: TerrainTheme,
   noise: (x: number, y: number) => number,
   x: number,
 ): number {

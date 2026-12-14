@@ -1,26 +1,38 @@
 import Phaser from 'phaser';
 import { Backdrop } from '../Backdrop';
 import { audio } from '../audio';
-import { onLanguageChange, t, STAGE_NAME_KEYS, VEHICLE_DESC_KEYS, VEHICLE_NAME_KEYS } from '../i18n';
+import {
+  onLanguageChange,
+  t,
+  STAGE_NAME_KEYS,
+  VEHICLE_DESC_KEYS,
+  VEHICLE_NAME_KEYS,
+  WORLD_NAME_KEYS,
+} from '../i18n';
 import {
   MAX_UPGRADE_LEVEL,
   UPGRADE_KINDS,
   VEHICLE_IDS,
   VEHICLES,
   clampLevel,
+  vehicleSpec,
+  type UpgradeKind,
+  type VehicleId,
+  type VehicleRatings,
+} from '../vehicles';
+import {
+  currentLevel,
   purchaseUpgrade,
   selectVehicle,
   upgradeCost,
   upgradeEffect,
-  vehicleSpec,
   type ProgressData,
-  type UpgradeKind,
-  type VehicleId,
-  type VehicleRatings,
 } from '../progression';
 import { loadProgress, saveProgress } from '../save';
 import { stageById } from '../stages';
-import { HEAD_TEX_SIZE, TEX, VEHICLE_HEADROOM, VEHICLE_TEX } from '../textures';
+import { WORLDS } from '../worlds';
+import { TEX, VEHICLE_TEX } from '../textures';
+import { VehiclePreview, previewExtent } from '../preview';
 import {
   COLORS,
   addText,
@@ -37,6 +49,14 @@ const UPGRADE_NAMES: Record<UpgradeKind, 'garage.engine' | 'garage.wheels' | 'ga
   suspension: 'garage.suspension',
 };
 
+const KIND_KEYS = {
+  wheel: 'garage.kind.wheel',
+  walker: 'garage.kind.walker',
+  gallop: 'garage.kind.gallop',
+  hover: 'garage.kind.hover',
+  thrust: 'garage.kind.thrust',
+} as const;
+
 const STAT_KEYS: (keyof VehicleRatings)[] = ['power', 'grip', 'air'];
 const STAT_LABELS = {
   power: 'garage.power',
@@ -49,8 +69,9 @@ export class GarageScene extends Phaser.Scene {
   private root: Phaser.GameObjects.Container | null = null;
   private progress!: ProgressData;
   private unsubLanguage: (() => void) | null = null;
-  private previewWheels: Phaser.GameObjects.Image[] = [];
+  private previews: VehiclePreview[] = [];
   private scroll = 0;
+  private vehiclePage = -1;
 
   constructor() {
     super('Garage');
@@ -59,12 +80,15 @@ export class GarageScene extends Phaser.Scene {
   create(): void {
     this.progress = loadProgress();
     this.scroll = 0;
+    this.vehiclePage = -1;
     this.backdrop = new Backdrop(this, 0);
-    this.backdrop.applyStage(stageById(this.progress.stage).palette);
+    if (this.progress.mode === 'endless') {
+      this.backdrop.applyStage(stageById(this.progress.stage).palette);
+    } else {
+      this.backdrop.applyWorld(WORLDS[currentLevel(this.progress).chapter]);
+    }
 
     this.scale.on('resize', this.handleResize, this);
-    // Rebuilding inside the switch's pointer handler would destroy the
-    // container mid-event; defer one tick so the click finishes first.
     this.unsubLanguage = onLanguageChange(() => this.time.delayedCall(0, () => this.rebuild()));
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.handleShutdown());
 
@@ -74,7 +98,7 @@ export class GarageScene extends Phaser.Scene {
   update(_time: number, delta: number): void {
     this.scroll += delta * 0.035;
     this.backdrop.update(this.scroll, delta, 0.7);
-    for (const wheel of this.previewWheels) wheel.rotation += delta * 0.0016;
+    for (const preview of this.previews) preview.spin(delta);
   }
 
   private handleResize(): void {
@@ -82,10 +106,15 @@ export class GarageScene extends Phaser.Scene {
     this.rebuild();
   }
 
+  private pageSize(width: number, contentW: number): number {
+    return contentW >= 880 ? 6 : width < 560 ? 4 : 6;
+  }
+
   private rebuild(): void {
     this.progress = loadProgress();
     this.root?.destroy(true);
-    this.previewWheels = [];
+    for (const preview of this.previews) preview.destroy();
+    this.previews = [];
 
     const root = this.add.container(0, 0).setDepth(10);
     this.root = root;
@@ -97,6 +126,13 @@ export class GarageScene extends Phaser.Scene {
     const cx = w / 2;
     const compact = h < 780;
     const stackedUpgrades = w < 760;
+    const pageSize = this.pageSize(w, contentW);
+    const pages = Math.max(1, Math.ceil(VEHICLE_IDS.length / pageSize));
+    if (this.vehiclePage < 0) {
+      this.vehiclePage = Math.floor(VEHICLE_IDS.indexOf(this.progress.vehicle as VehicleId) / pageSize);
+    }
+    if (this.vehiclePage >= pages) this.vehiclePage = pages - 1;
+    if (this.vehiclePage < 0) this.vehiclePage = 0;
 
     // ---- Top bar -------------------------------------------------------
     const back = makeButton(this, `← ${t('garage.back')}`, () => this.scene.start('Menu'), {
@@ -127,7 +163,7 @@ export class GarageScene extends Phaser.Scene {
     langSwitch.container.setPosition(w - 56, 78);
     root.add(langSwitch.container);
 
-    // ---- Coin balance + stage entry ------------------------------------
+    // ---- Coin balance + journey entry ----------------------------------
     const coinPanelW = Math.min(contentW, w < 560 ? 154 : 248);
     const coinPanel = drawPanel(this, coinPanelW, 40, 0.7, 20);
     coinPanel.setPosition(cx, 80);
@@ -145,16 +181,16 @@ export class GarageScene extends Phaser.Scene {
     root.add([coinText, coinIcon]);
 
     const stage = stageById(this.progress.stage);
+    const level = currentLevel(this.progress);
+    const journeyLabel =
+      this.progress.mode === 'endless'
+        ? `${t('garage.stageLabel')} ${stage.number} · ${t(STAGE_NAME_KEYS[stage.id])}`
+        : `${t(WORLD_NAME_KEYS[level.chapter])} · L${level.number}`;
     const stageButton = makeButton(
       this,
-      `${t('garage.stageLabel')} ${stage.number} · ${t(STAGE_NAME_KEYS[stage.id])}`,
+      journeyLabel,
       () => this.scene.start('StageSelect', { from: 'Garage' }),
-      {
-        width: Math.min(280, contentW),
-        height: 32,
-        tone: 'ghost',
-        fontSize: 12,
-      },
+      { width: Math.min(280, contentW), height: 32, tone: 'ghost', fontSize: 12 },
     );
     stageButton.container.setPosition(cx, 120);
     root.add(stageButton.container);
@@ -179,21 +215,49 @@ export class GarageScene extends Phaser.Scene {
       : upgradesTop + upgradeCardH;
 
     // ---- Vehicles ------------------------------------------------------
-    const vehiclesTop = upgradesEnd + 12;
+    const vehiclesTop = upgradesEnd + 10;
     const vehiclesLabel = addText(this, left, vehiclesTop, t('garage.vehicles'), 11, COLORS.accent);
     root.add(vehiclesLabel);
 
+    const pageText = addText(
+      this,
+      left + contentW,
+      vehiclesTop,
+      `${this.vehiclePage + 1}/${pages}`,
+      10,
+      COLORS.dim,
+    ).setOrigin(1, 0.5);
+    root.add(pageText);
+    const prev = makeButton(this, '‹', () => this.flipPage(-1), {
+      width: 32,
+      height: 24,
+      tone: 'ghost',
+      fontSize: 16,
+      disabled: this.vehiclePage === 0,
+    });
+    prev.container.setPosition(left + contentW - 88, vehiclesTop - 4);
+    const next = makeButton(this, '›', () => this.flipPage(1), {
+      width: 32,
+      height: 24,
+      tone: 'ghost',
+      fontSize: 16,
+      disabled: this.vehiclePage >= pages - 1,
+    });
+    next.container.setPosition(left + contentW - 50, vehiclesTop - 4);
+    root.add([prev.container, next.container]);
+
     const columns = contentW >= 880 ? 3 : 2;
+    const visible = VEHICLE_IDS.slice(this.vehiclePage * pageSize, (this.vehiclePage + 1) * pageSize);
     const vehicleGap = 10;
-    const rows = Math.ceil(VEHICLE_IDS.length / columns);
-    const gridTop = vehiclesTop + 16;
+    const rows = Math.ceil(visible.length / columns);
+    const gridTop = vehiclesTop + 18;
     const available = h - 44 - gridTop - 72;
     const cardH = Phaser.Math.Clamp((available - vehicleGap * (rows - 1)) / rows, 96, 170);
     const vehicleW = (contentW - vehicleGap * (columns - 1)) / columns;
-    VEHICLE_IDS.forEach((id, index) => {
+    visible.forEach((id, index) => {
       const col = index % columns;
       const row = Math.floor(index / columns);
-      const itemsInRow = Math.min(columns, VEHICLE_IDS.length - row * columns);
+      const itemsInRow = Math.min(columns, visible.length - row * columns);
       const rowWidth = itemsInRow * vehicleW + (itemsInRow - 1) * vehicleGap;
       const rowLeft = left + (contentW - rowWidth) / 2;
       this.buildVehicleCard(
@@ -207,17 +271,22 @@ export class GarageScene extends Phaser.Scene {
     });
 
     // ---- Footer --------------------------------------------------------
-    const startY = h - 56;
     const start = makeButton(this, t('garage.start'), () => this.startRun(), {
       width: Math.min(340, contentW),
       height: 50,
       fontSize: 20,
     });
-    start.container.setPosition(cx, startY);
+    start.container.setPosition(cx, h - 56);
     root.add(start.container);
 
     const hint = addText(this, cx, h - 22, t('garage.hint'), 10, COLORS.dim).setOrigin(0.5);
     root.add(hint);
+  }
+
+  private flipPage(direction: number): void {
+    this.vehiclePage += direction;
+    audio.play('click');
+    this.time.delayedCall(0, () => this.rebuild());
   }
 
   private buildUpgradeCard(
@@ -273,12 +342,7 @@ export class GarageScene extends Phaser.Scene {
       this,
       cost === null ? t('garage.max') : t('garage.buy', { cost }),
       () => this.buy(kind),
-      {
-        width: 96,
-        height: 34,
-        fontSize: 12,
-        disabled: !affordable,
-      },
+      { width: 96, height: 34, fontSize: 12, disabled: !affordable },
     );
     button.container.setPosition(x + width - (stacked ? 56 : 58), y + height / 2);
     root.add(button.container);
@@ -341,31 +405,19 @@ export class GarageScene extends Phaser.Scene {
     const cx = x + width / 2;
     const spec = vehicleSpec({ ...this.progress, vehicle: id });
     const tex = VEHICLE_TEX[id];
-    const topExtent = spec.bodyH / 2 + VEHICLE_HEADROOM;
-    const bottomExtent = spec.wheelDrop + spec.wheelRadius;
-    const totalH = topExtent + bottomExtent;
-    const previewBudget = Math.max(32, height * 0.36);
+    const extent = previewExtent(spec);
+    const totalH = extent.top + extent.bottom;
+    const previewBudget = Math.max(36, height * 0.4);
     const scale = Math.min((width - 24) / tex.w, previewBudget / totalH);
-    const top = y + 6;
-    const slack = Math.max(0, (previewBudget - totalH * scale) / 2);
-    const centerY = top + topExtent * scale + slack;
 
-    const body = this.add
-      .image(cx, centerY + tex.offsetY * scale, tex.key)
-      .setDisplaySize(tex.w * scale, tex.h * scale);
-    const rear = this.add
-      .image(cx - spec.axleX * scale, centerY + spec.wheelDrop * scale, TEX.wheel)
-      .setDisplaySize(spec.wheelRadius * 2 * scale, spec.wheelRadius * 2 * scale);
-    const front = this.add
-      .image(cx + spec.axleX * scale, centerY + spec.wheelDrop * scale, TEX.wheel)
-      .setDisplaySize(spec.wheelRadius * 2 * scale, spec.wheelRadius * 2 * scale);
-    const head = this.add
-      .image(cx + spec.headX * scale, centerY + spec.headY * scale, TEX.head)
-      .setDisplaySize(HEAD_TEX_SIZE * scale, HEAD_TEX_SIZE * scale);
-    root.add([rear, front, body, head]);
-    this.previewWheels.push(rear, front);
+    const nameY = y + height * 0.34 + 16;
+    const preview = new VehiclePreview(this, spec, scale)
+      .setPosition(cx, y + 8 + extent.top * scale)
+      .setDepth(12);
+    this.previews.push(preview);
+    const kindLabel = addText(this, x + 10, y + 10, t(KIND_KEYS[spec.kind]), 8, COLORS.accent);
+    root.add(kindLabel);
 
-    const nameY = y + height * 0.34 + 14;
     const name = addText(this, cx, nameY, t(VEHICLE_NAME_KEYS[id]), 14, COLORS.ink).setOrigin(0.5);
     root.add(name);
 
@@ -373,13 +425,13 @@ export class GarageScene extends Phaser.Scene {
     desc.setWordWrapWidth(width - 12, true);
     root.add(desc);
 
-    this.buildStatBars(root, x + 10, nameY + 24, width - 20, VEHICLES[id].ratings);
+    this.buildStatBars(root, x + 10, nameY + 26, width - 20, VEHICLES[id].ratings);
 
     const best = this.progress.bests[id];
     const bestText = addText(
       this,
       cx,
-      nameY + 36,
+      nameY + 38,
       best > 0 ? t('garage.best', { meters: best }) : t('garage.noBest'),
       8,
       COLORS.dim,
@@ -456,7 +508,8 @@ export class GarageScene extends Phaser.Scene {
     this.unsubLanguage = null;
     this.root?.destroy(true);
     this.root = null;
-    this.previewWheels = [];
+    this.previews = [];
     this.backdrop.destroy();
   }
 }
+

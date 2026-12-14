@@ -2,11 +2,22 @@ import Phaser from 'phaser';
 import gsap from 'gsap';
 import { Backdrop } from '../Backdrop';
 import { audio } from '../audio';
-import { loadProgress } from '../save';
-import { createDefaultProgress, vehicleSpec, type ProgressData } from '../progression';
-import { HEAD_TEX_SIZE, TEX, VEHICLE_TEX } from '../textures';
-import { onLanguageChange, t, STAGE_NAME_KEYS } from '../i18n';
+import { loadProgress, saveProgress } from '../save';
+import {
+  createDefaultProgress,
+  currentLevel,
+  continueLevel,
+  isLevelUnlockedFor,
+  missionSummary,
+  selectLevel,
+  type ProgressData,
+} from '../progression';
+import { vehicleSpec } from '../vehicles';
+import { TEX } from '../textures';
+import { VehiclePreview } from '../preview';
+import { onLanguageChange, t, STAGE_NAME_KEYS, WORLD_NAME_KEYS } from '../i18n';
 import { stageById } from '../stages';
+import { WORLDS } from '../worlds';
 import {
   COLORS,
   FONT,
@@ -35,9 +46,7 @@ export class MenuScene extends Phaser.Scene {
   private progress!: ProgressData;
   private controls!: Phaser.GameObjects.Text;
   private ground!: Phaser.GameObjects.Graphics;
-  private car!: Phaser.GameObjects.Image;
-  private head!: Phaser.GameObjects.Image;
-  private wheels: Phaser.GameObjects.Image[] = [];
+  private preview!: VehiclePreview;
   private play!: Phaser.GameObjects.Container;
   private playUI!: UIButton;
   private stages!: Phaser.GameObjects.Container;
@@ -48,7 +57,6 @@ export class MenuScene extends Phaser.Scene {
   private langSwitch!: LanguageSwitch;
   private unsubLanguage: (() => void) | null = null;
   private scroll = 0;
-  private heroSpin = 0;
   private starting = false;
   private introTargets: Phaser.GameObjects.GameObject[] = [];
   private heroBase = { x: 0, y: 0 };
@@ -63,16 +71,16 @@ export class MenuScene extends Phaser.Scene {
     this.progress = loadProgress();
     this.scroll = 0;
     this.backdrop = new Backdrop(this, 0);
-    this.backdrop.applyStage(stageById(this.progress.stage).palette);
+    if (this.progress.mode === 'endless') {
+      this.backdrop.applyStage(stageById(this.progress.stage).palette);
+    } else {
+      this.backdrop.applyWorld(WORLDS[currentLevel(this.progress).chapter]);
+    }
 
     this.ground = this.add.graphics().setDepth(5);
 
-    this.car = this.add.image(0, 0, VEHICLE_TEX.jeep.key).setDepth(7);
-    this.wheels = [
-      this.add.image(0, 0, TEX.wheel).setDepth(6),
-      this.add.image(0, 0, TEX.wheel).setDepth(6),
-    ];
-    this.head = this.add.image(0, 0, TEX.head).setDepth(9);
+    this.heroSpec = vehicleSpec(this.progress);
+    this.preview = new VehiclePreview(this, this.heroSpec, HERO_SCALE).setDepth(6);
 
     this.eyebrow = addText(this, 0, 0, t('menu.eyebrow'), 15, COLORS.accent).setOrigin(0.5).setDepth(10);
     this.title = this.add
@@ -119,7 +127,7 @@ export class MenuScene extends Phaser.Scene {
     this.play = play.container;
     this.play.setDepth(20);
 
-    const stages = makeButton(this, t('menu.stages'), () => this.openStages(), {
+    const stages = makeButton(this, t('menu.journey'), () => this.openStages(), {
       width: 220,
       height: 46,
       tone: 'ghost',
@@ -201,6 +209,7 @@ export class MenuScene extends Phaser.Scene {
       this.unsubLanguage?.();
       this.unsubLanguage = null;
       gsap.killTweensOf(this.introTargets);
+      this.preview.destroy();
       this.backdrop.destroy();
     });
   }
@@ -232,7 +241,11 @@ export class MenuScene extends Phaser.Scene {
       .setPosition(width / 2, height * 0.175 + titleSize * 0.82);
     this.tagline.setPosition(width / 2, height * 0.34);
 
-    const best = this.progress.bests[this.progress.vehicle];
+    const level = currentLevel(this.progress);
+    const best =
+      this.progress.mode === 'level'
+        ? missionSummary(this.progress, level.id).best
+        : this.progress.bests[this.progress.vehicle];
     this.bestText
       .setText(best > 0 ? t('menu.best', { meters: best }) : t('menu.noRuns'))
       .setPosition(width / 2, height * 0.4);
@@ -248,19 +261,17 @@ export class MenuScene extends Phaser.Scene {
       .setPosition(width / 2 + 12, height * 0.445);
     this.coinIcon.setPosition(width / 2 + 12 - this.coinText.width / 2 - 14, height * 0.445);
 
-    const stage = stageById(this.progress.stage);
     this.stageLine
-      .setText(t('menu.stageLine', { number: stage.number, name: t(STAGE_NAME_KEYS[stage.id]) }))
-      .setPosition(width / 2, height * 0.462);
+      .setText(this.sceneLine())
+      .setPosition(width / 2, height * 0.485);
 
     const spec = vehicleSpec(this.progress);
     this.heroSpec = spec;
-    const tex = VEHICLE_TEX[spec.id];
-    this.car.setTexture(tex.key);
+    this.preview.setSpec(spec);
 
-    this.play.setPosition(width / 2, height * 0.515);
-    this.stages.setPosition(width / 2, height * 0.595);
-    this.garage.setPosition(width / 2, height * 0.67);
+    this.play.setPosition(width / 2, height * 0.56);
+    this.stages.setPosition(width / 2, height * 0.635);
+    this.garage.setPosition(width / 2, height * 0.705);
     this.muteButton.setPosition(width - 40, 38);
     this.langSwitch.container.setPosition(58, 38);
 
@@ -301,29 +312,28 @@ export class MenuScene extends Phaser.Scene {
   }
 
   private renderHero(bob: number): void {
-    const spec = this.heroSpec;
-    const scale = HERO_SCALE;
     const { x, y } = this.heroBase;
-    const cy = y + bob;
-    const tex = VEHICLE_TEX[spec.id];
-    const wheelSize = spec.wheelRadius * 2 * scale;
+    this.preview.setPosition(x, y + bob);
+  }
 
-    this.car.setDisplaySize(tex.w * scale, tex.h * scale).setPosition(x, cy + tex.offsetY * scale);
-    this.head
-      .setDisplaySize(HEAD_TEX_SIZE * scale, HEAD_TEX_SIZE * scale)
-      .setPosition(x + spec.headX * scale, cy + spec.headY * scale);
-    this.wheels[0]
-      .setDisplaySize(wheelSize, wheelSize)
-      .setPosition(x - spec.axleX * scale, cy + spec.wheelDrop * scale)
-      .setRotation(this.heroSpin);
-    this.wheels[1]
-      .setDisplaySize(wheelSize, wheelSize)
-      .setPosition(x + spec.axleX * scale, cy + spec.wheelDrop * scale)
-      .setRotation(this.heroSpin);
+  private sceneLine(): string {
+    if (this.progress.mode === 'endless') {
+      const stage = stageById(this.progress.stage);
+      return t('menu.stageLine', { number: stage.number, name: t(STAGE_NAME_KEYS[stage.id]) });
+    }
+    const level = currentLevel(this.progress);
+    return t('menu.levelLine', {
+      world: t(WORLD_NAME_KEYS[level.chapter]),
+      level: level.number,
+    });
   }
 
   private startGame(): void {
     if (this.starting) return;
+    if (this.progress.mode === 'level' && !isLevelUnlockedFor(this.progress, this.progress.level)) {
+      const fallback = continueLevel(this.progress);
+      this.progress = saveProgress(selectLevel(this.progress, fallback.id));
+    }
     this.starting = true;
     audio.unlock();
     this.scene.start('Game');
@@ -347,8 +357,8 @@ export class MenuScene extends Phaser.Scene {
     this.scroll += delta * 0.035;
     this.backdrop.update(this.scroll, delta, 0.7);
 
-    this.heroSpin += delta * 0.0016;
     const bob = Math.sin(time * 0.0018) * 4;
     this.renderHero(bob);
+    this.preview.spin(delta);
   }
 }

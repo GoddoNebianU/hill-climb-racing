@@ -8,6 +8,10 @@ import {
   VEHICLES,
   VEHICLE_IDS,
   WHEEL_RADIUS_SCALE,
+  vehicleSpec,
+  type VehicleSpec,
+} from '../src/vehicles';
+import {
   bankRunCoins,
   createDefaultProgress,
   createRunTally,
@@ -21,8 +25,6 @@ import {
   tallyCoin,
   upgradeCost,
   upgradeEffect,
-  vehicleSpec,
-  type VehicleSpec,
 } from '../src/progression';
 import { STAGE_IDS } from '../src/stages';
 
@@ -69,21 +71,23 @@ describe('garage prices and levels', () => {
 });
 
 describe('vehicle roster', () => {
-  test('five vehicles with distinct shapes, wheels and mass', () => {
-    expect(VEHICLE_IDS).toHaveLength(5);
+  test('eleven vehicles with distinct shapes, wheels, mass and locomotion', () => {
+    expect(VEHICLE_IDS).toHaveLength(11);
     const shapes = new Set(VEHICLE_IDS.map((id) => `${VEHICLES[id].bodyW}x${VEHICLES[id].bodyH}`));
-    expect(shapes.size).toBe(5);
+    expect(shapes.size).toBe(11);
     const wheels = new Set(VEHICLE_IDS.map((id) => VEHICLES[id].wheelRadius));
-    expect(wheels.size).toBe(5);
+    expect(wheels.size).toBeGreaterThanOrEqual(9);
     const masses = new Set(VEHICLE_IDS.map((id) => VEHICLES[id].mass));
-    expect(masses.size).toBe(5);
+    expect(masses.size).toBe(11);
+    const kinds = new Set(VEHICLE_IDS.map((id) => VEHICLES[id].kind));
+    expect(kinds.size).toBe(5);
   });
 
   test('every vehicle has sane ratings and physical proportions', () => {
     for (const id of VEHICLE_IDS) {
       const def = VEHICLES[id];
       expect(def.bodyW).toBeGreaterThan(def.wheelRadius * 4);
-      expect(def.wheelRadius).toBeGreaterThan(14);
+      expect(def.wheelRadius).toBeGreaterThan(9);
       expect(def.wheelDrop).toBeGreaterThan(def.bodyH / 2 - def.wheelRadius);
       for (const rating of Object.values(def.ratings)) {
         expect(rating).toBeGreaterThanOrEqual(1);
@@ -145,9 +149,9 @@ describe('vehicle roster', () => {
     const biggestWheel = VEHICLE_IDS.reduce((a, b) => (specs[a].wheelRadius > specs[b].wheelRadius ? a : b));
     expect(biggestWheel).toBe('monster');
     const fastest = VEHICLE_IDS.reduce((a, b) => (specs[a].topSpeed > specs[b].topSpeed ? a : b));
-    expect(fastest).toBe('rally');
+    expect(fastest).toBe('rocket');
     const mostAir = VEHICLE_IDS.reduce((a, b) => (specs[a].airControl > specs[b].airControl ? a : b));
-    expect(mostAir).toBe('buggy');
+    expect(mostAir).toBe('broom');
     const heaviest = VEHICLE_IDS.reduce((a, b) => (specs[a].chassisDensity > specs[b].chassisDensity ? a : b));
     expect(heaviest).toBe('monster');
   });

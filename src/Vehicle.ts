@@ -1,6 +1,6 @@
 import Matter from 'matter-js';
 import Phaser from 'phaser';
-import type { VehicleSpec } from './progression';
+import { aetherSpec, type VehicleSpec } from './vehicles';
 import { HEAD_TEX_SIZE, TEX, VEHICLE_TEX } from './textures';
 
 export const HEAD_RADIUS = 11;
@@ -16,26 +16,31 @@ function wheelOmega(linear: number, radius: number): number {
 }
 
 /**
- * Chassis + two driven wheels held by a triangulated spring axle.
- * All art is positioned from the physics bodies every frame.
- * Body size, wheel radius, axle width, suspension, torque, top speed, grip and
- * air control come from VehicleSpec, so the garage and the stage change real
- * physics, not just numbers on screen.
+ * Chassis + two driven wheel/foot bodies held by a triangulated spring axle.
+ * All art is positioned from the physics bodies every frame. Body size, wheel
+ * radius, axle width, suspension, torque, top speed, grip, locomotion and air
+ * control come from VehicleSpec, so vehicle choice, world rules and the aether
+ * transformation change real physics, not just numbers on screen.
  */
 export class Vehicle {
   readonly chassis: Matter.Body;
   readonly wheels: [Matter.Body, Matter.Body];
   readonly headRadius = HEAD_RADIUS;
   readonly wheelRadius: number;
-  private readonly spec: VehicleSpec;
+  readonly groundSpec: VehicleSpec;
+  private spec: VehicleSpec;
+  private aether = false;
 
   private readonly bodyImage: Phaser.GameObjects.Image;
   private readonly headImage: Phaser.GameObjects.Image;
+  private readonly wings: Phaser.GameObjects.Image;
   private readonly wheelImages: [Phaser.GameObjects.Image, Phaser.GameObjects.Image];
   private readonly suspension: Phaser.GameObjects.Graphics;
   private readonly anchors: Anchor[] = [];
+  private stride = 0;
 
   constructor(scene: Phaser.Scene, x: number, y: number, spec: VehicleSpec) {
+    this.groundSpec = spec;
     this.spec = spec;
     this.wheelRadius = spec.wheelRadius;
 
@@ -50,6 +55,7 @@ export class Vehicle {
       label: 'chassis',
     }) as unknown as Matter.Body;
 
+    const wheelMask = spec.kind === 'hover' ? 0 : 1;
     const makeWheel = (offsetX: number): Matter.Body =>
       scene.matter.add.circle(x + offsetX, y + spec.wheelDrop, spec.wheelRadius, {
         density: spec.wheelDensity,
@@ -57,7 +63,7 @@ export class Vehicle {
         frictionStatic: 2.5 * spec.grip,
         frictionAir: 0.003,
         restitution: 0.03,
-        collisionFilter: { group: -1 },
+        collisionFilter: { group: -1, mask: wheelMask },
         label: 'wheel',
       }) as unknown as Matter.Body;
 
@@ -93,18 +99,29 @@ export class Vehicle {
 
     this.suspension = scene.add.graphics().setDepth(13);
 
+    const wheelTexture =
+      spec.kind === 'hover'
+        ? TEX.orb
+        : spec.kind === 'gallop' || spec.kind === 'walker'
+          ? TEX.hoof
+          : TEX.wheel;
     this.wheelImages = [
       scene.add
-        .image(0, 0, TEX.wheel)
+        .image(0, 0, wheelTexture)
         .setDisplaySize(spec.wheelRadius * 2, spec.wheelRadius * 2)
         .setDepth(14),
       scene.add
-        .image(0, 0, TEX.wheel)
+        .image(0, 0, wheelTexture)
         .setDisplaySize(spec.wheelRadius * 2, spec.wheelRadius * 2)
         .setDepth(14),
     ];
 
     const tex = VEHICLE_TEX[spec.id];
+    this.wings = scene.add
+      .image(x, y + tex.offsetY, TEX.wings)
+      .setDisplaySize(tex.w * 1.45, tex.h * 1.35)
+      .setDepth(14)
+      .setAlpha(0);
     this.bodyImage = scene.add
       .image(x, y + tex.offsetY, tex.key)
       .setDisplaySize(tex.w, tex.h)
@@ -115,8 +132,10 @@ export class Vehicle {
       .image(x + spec.headX, y + spec.headY, TEX.head)
       .setDisplaySize(HEAD_TEX_SIZE, HEAD_TEX_SIZE)
       .setDepth(16)
-      .setRotation(chassis.angle);
+      .setRotation(chassis.angle)
+      .setVisible(spec.rider);
 
+    this.applyKindVisuals();
     this.sync(0);
   }
 
@@ -137,11 +156,43 @@ export class Vehicle {
   }
 
   get bodyWidth(): number {
-    return this.spec.bodyW;
+    return this.groundSpec.bodyW;
   }
 
   get angularSpeed(): number {
     return this.chassis.angularVelocity;
+  }
+
+  get isAether(): boolean {
+    return this.aether;
+  }
+
+  get currentSpec(): VehicleSpec {
+    return this.spec;
+  }
+
+  /** Toggles the aether form: wings out, wheel contact off, hover handling. */
+  setAether(on: boolean): void {
+    if (this.aether === on) return;
+    this.aether = on;
+    this.spec = on ? aetherSpec(this.groundSpec) : this.groundSpec;
+    const mask = this.spec.kind === 'hover' ? 0 : 1;
+    for (const wheel of this.wheels) {
+      wheel.collisionFilter.mask = mask;
+      Matter.Body.setAngularVelocity(wheel, wheel.angularVelocity * 0.5);
+    }
+    this.applyKindVisuals();
+  }
+
+  private applyKindVisuals(): void {
+    const hover = this.spec.kind === 'hover';
+    const wheelTexture =
+      hover ? TEX.orb : this.spec.kind === 'gallop' || this.spec.kind === 'walker' ? TEX.hoof : TEX.wheel;
+    for (const image of this.wheelImages) {
+      image.setTexture(wheelTexture).setAlpha(hover ? 0.9 : 1);
+    }
+    this.headImage.setVisible(this.spec.rider);
+    this.wings.setAlpha(this.aether ? 0.95 : 0);
   }
 
   headWorld(): { x: number; y: number } {
@@ -155,8 +206,8 @@ export class Vehicle {
 
   /**
    * Gas and brake drive the wheels through a torque-scaled approach rate; in
-   * the air the same inputs pitch the body. Drag and torque reaction are the
-   * only forces added directly to the chassis.
+   * the air the same inputs pitch the body. Hover forms thrust and float at
+   * their hull height; galloping mounts pulse forward on each stride.
    */
   drive(
     dt: number,
@@ -165,11 +216,19 @@ export class Vehicle {
     grounded: [boolean, boolean],
     engineAlive: boolean,
     groundAngle: number,
+    groundY: number,
+    gravity: number,
   ): void {
     const spec = this.spec;
     const chassis = this.chassis;
     const anyGround = grounded[0] || grounded[1];
     const powered = engineAlive && (gas || brake);
+
+    if (spec.kind === 'hover') {
+      this.hoverDrive(dt, gas, brake, engineAlive, groundY, gravity);
+      return;
+    }
+
     const targetLinear = gas ? spec.topSpeed * 0.9 : brake ? -spec.topSpeed * 0.42 : 0;
     const target = wheelOmega(targetLinear, spec.wheelRadius);
 
@@ -205,6 +264,27 @@ export class Vehicle {
       }
     }
 
+    // Hooves kick in pulses instead of a steady push: fast, but loose on climbs.
+    if (spec.kind === 'gallop' && engineAlive && gas && anyGround) {
+      this.stride += dt * (7 + spec.topSpeed * 0.6);
+      if (this.stride >= Math.PI * 2) {
+        this.stride -= Math.PI * 2;
+        Matter.Body.setVelocity(chassis, {
+          x: Math.min(spec.topSpeed * 1.05, chassis.velocity.x + 0.55 + spec.torque * 0.25),
+          y: Math.max(-1.6, chassis.velocity.y - 0.5),
+        });
+      }
+    }
+
+    // Thrust form: wheels still steer, and the jet adds a hard shove. No
+    // vertical assist: continuous lift tears the wheel constraints apart.
+    if (spec.kind === 'thrust' && engineAlive && gas) {
+      Matter.Body.applyForce(chassis, chassis.position, {
+        x: 0.007 * chassis.mass,
+        y: 0,
+      });
+    }
+
     // Speed-squared air drag, plus a little rolling resistance on the ground.
     const v = chassis.velocity;
     const speed = Math.hypot(v.x, v.y);
@@ -222,9 +302,12 @@ export class Vehicle {
     if (engineAlive && anyGround) {
       if (grounded[0] && grounded[1]) {
         const error = Phaser.Math.Angle.Wrap(groundAngle - chassis.angle);
-        const target = Phaser.Math.Clamp(error * 0.35, -0.12, 0.12);
+        const targetAngle = Phaser.Math.Clamp(error * 0.35, -0.12, 0.12);
         const blend = 1 - Math.exp(-dt * 10);
-        Matter.Body.setAngularVelocity(chassis, chassis.angularVelocity + (target - chassis.angularVelocity) * blend);
+        Matter.Body.setAngularVelocity(
+          chassis,
+          chassis.angularVelocity + (targetAngle - chassis.angularVelocity) * blend,
+        );
       } else {
         Matter.Body.setAngularVelocity(chassis, chassis.angularVelocity * Math.pow(0.985, dt * 60));
       }
@@ -237,6 +320,7 @@ export class Vehicle {
       Matter.Body.setAngularVelocity(chassis, Math.max(-0.025, next));
     }
 
+    this.clampMotion();
     if (!anyGround && engineAlive) {
       if (gas || brake) {
         // Deliberate, controllable flips: a full loop takes about a second of
@@ -253,11 +337,107 @@ export class Vehicle {
     }
   }
 
+  private hoverDrive(
+    dt: number,
+    gas: boolean,
+    brake: boolean,
+    engineAlive: boolean,
+    groundY: number,
+    gravity: number,
+  ): void {
+    const spec = this.spec;
+    const chassis = this.chassis;
+    const mass = chassis.mass;
+
+    if (engineAlive) {
+      const desired = gas ? spec.topSpeed * 1.02 : brake ? -spec.topSpeed * 0.58 : 0;
+      const diff = desired - chassis.velocity.x;
+      const push = Phaser.Math.Clamp(diff * 0.016, -0.035, 0.035) * (0.7 + spec.torque * 0.4);
+      Matter.Body.applyForce(chassis, chassis.position, { x: push * mass, y: 0 });
+    }
+
+    // Altitude hold: cancel world gravity, then spring toward hull height.
+    const targetY = groundY - (spec.hoverHeight + spec.wheelRadius * 0.55);
+    const error = targetY - chassis.position.y;
+    const lift = Phaser.Math.Clamp(
+      -gravity * 0.001 * 1.04 + error * 0.0018 - chassis.velocity.y * 0.022,
+      -0.02,
+      0.045,
+    );
+    Matter.Body.applyForce(chassis, chassis.position, { x: 0, y: lift * mass });
+    if (chassis.velocity.y > 9) Matter.Body.setVelocity(chassis, { x: chassis.velocity.x, y: 9 });
+
+    // Horizon drag and gentle self-levelling keep the flight readable.
+    const v = chassis.velocity;
+    if (Math.abs(v.x) > 0.02) {
+      Matter.Body.applyForce(chassis, chassis.position, {
+        x: -Math.sign(v.x) * 0.00022 * v.x * v.x * mass,
+        y: 0,
+      });
+    }
+    const level = Phaser.Math.Angle.Wrap(-chassis.angle);
+    const levelled = chassis.angularVelocity + Phaser.Math.Clamp(level * 0.1, -0.03, 0.03);
+    Matter.Body.setAngularVelocity(chassis, levelled * Math.pow(0.97, dt * 60));
+
+    if (gas || brake) {
+      Matter.Body.setAngularVelocity(
+        chassis,
+        chassis.angularVelocity + (gas ? -0.004 : 0.004) * spec.airControl,
+      );
+    }
+    this.clampMotion();
+  }
+
+  /** Hard ceiling on body speed; keeps a strained spring from exploding. */
+  private clampMotion(): void {
+    const chassis = this.chassis;
+    const limit = Math.max(18, this.spec.topSpeed * 2.1);
+    const velocity = chassis.velocity;
+    const speed = Math.hypot(velocity.x, velocity.y);
+    if (!Number.isFinite(speed) || !Number.isFinite(chassis.position.x) || !Number.isFinite(chassis.position.y)) {
+      Matter.Body.setVelocity(chassis, { x: 0, y: 0 });
+      Matter.Body.setAngularVelocity(chassis, 0);
+      return;
+    }
+    if (speed > limit) {
+      Matter.Body.setVelocity(chassis, {
+        x: (velocity.x / speed) * limit,
+        y: (velocity.y / speed) * limit,
+      });
+    }
+    for (const wheel of this.wheels) {
+      const dx = wheel.position.x - chassis.position.x;
+      const dy = wheel.position.y - chassis.position.y;
+      if (Math.abs(dx) > 420 || Math.abs(dy) > 420 || !Number.isFinite(dx) || !Number.isFinite(dy)) {
+        const dir = wheel === this.wheels[0] ? -1 : 1;
+        Matter.Body.setPosition(wheel, {
+          x: chassis.position.x + dir * this.groundSpec.axleX,
+          y: chassis.position.y + this.groundSpec.wheelDrop,
+        });
+        Matter.Body.setVelocity(wheel, { x: 0, y: 0 });
+        Matter.Body.setAngularVelocity(wheel, 0);
+      }
+      const wheelSpeed = Math.hypot(wheel.velocity.x, wheel.velocity.y);
+      if (!Number.isFinite(wheelSpeed)) {
+        Matter.Body.setVelocity(wheel, { x: 0, y: 0 });
+      } else if (wheelSpeed > limit) {
+        Matter.Body.setVelocity(wheel, {
+          x: (wheel.velocity.x / wheelSpeed) * limit,
+          y: (wheel.velocity.y / wheelSpeed) * limit,
+        });
+      }
+    }
+  }
+
   sync(groundY: number): void {
     const chassis = this.chassis;
+    const hover = this.spec.kind === 'hover';
 
     this.bodyImage
-      .setPosition(chassis.position.x, chassis.position.y + VEHICLE_TEX[this.spec.id].offsetY)
+      .setPosition(chassis.position.x, chassis.position.y + VEHICLE_TEX[this.groundSpec.id].offsetY)
+      .setRotation(chassis.angle);
+    this.wings
+      .setPosition(chassis.position.x, chassis.position.y + VEHICLE_TEX[this.groundSpec.id].offsetY)
       .setRotation(chassis.angle);
 
     const head = this.headWorld();
@@ -267,25 +447,43 @@ export class Vehicle {
     g.clear();
 
     // Contact shadow projected onto the hillside.
-    g.fillStyle(0x000000, 0.26);
-    g.fillEllipse(chassis.position.x, groundY - 1, this.spec.bodyW * 0.92, 15);
+    if (!hover) {
+      g.fillStyle(0x000000, 0.26);
+      g.fillEllipse(chassis.position.x, groundY - 1, this.groundSpec.bodyW * 0.92, 15);
+    } else {
+      g.fillStyle(0xbfe4ff, 0.16);
+      g.fillEllipse(chassis.position.x, groundY - 2, this.groundSpec.bodyW * 0.8, 10);
+    }
 
     for (let i = 0; i < this.wheels.length; i++) {
       const wheel = this.wheels[i];
       this.wheelImages[i]
         .setPosition(wheel.position.x, wheel.position.y)
-        .setRotation(wheel.angle);
+        .setRotation(hover ? wheel.angle * 0.2 : wheel.angle);
+      if (hover) {
+        this.wheelImages[i].setDisplaySize(
+          this.wheelRadius * 2.4,
+          this.wheelRadius * 2.4,
+        );
+      }
     }
 
-    for (const anchor of this.anchors) {
-      const cos = Math.cos(chassis.angle);
-      const sin = Math.sin(chassis.angle);
-      const ax = chassis.position.x + anchor.local.x * cos - anchor.local.y * sin;
-      const ay = chassis.position.y + anchor.local.x * sin + anchor.local.y * cos;
-      g.lineStyle(5, 0x2b2432, 0.95);
-      g.lineBetween(ax, ay, anchor.body.position.x, anchor.body.position.y);
-      g.lineStyle(1.6, 0x8a7c96, 0.75);
-      g.lineBetween(ax, ay, anchor.body.position.x, anchor.body.position.y);
+    if (!hover && this.spec.kind !== 'gallop') {
+      for (const anchor of this.anchors) {
+        const cos = Math.cos(chassis.angle);
+        const sin = Math.sin(chassis.angle);
+        const ax = chassis.position.x + anchor.local.x * cos - anchor.local.y * sin;
+        const ay = chassis.position.y + anchor.local.x * sin + anchor.local.y * cos;
+        g.lineStyle(5, 0x2b2432, 0.95);
+        g.lineBetween(ax, ay, anchor.body.position.x, anchor.body.position.y);
+        g.lineStyle(1.6, 0x8a7c96, 0.75);
+        g.lineBetween(ax, ay, anchor.body.position.x, anchor.body.position.y);
+      }
+    }
+
+    if (this.aether) {
+      g.lineStyle(2, 0xffe6a0, 0.5 + 0.2 * Math.sin(chassis.position.x * 0.05));
+      g.strokeCircle(chassis.position.x, chassis.position.y, this.groundSpec.bodyW * 0.52);
     }
   }
 }

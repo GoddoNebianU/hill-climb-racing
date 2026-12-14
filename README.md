@@ -9,44 +9,88 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-An endless off-road hill climber built with Phaser 3, Matter.js and Vite. Drive one of five long-wheelbase off-roaders across five procedurally generated stages, collect coins and fuel, launch off kickers, and land flips for points before the tank runs dry or the driver hits the rocks. Bank run coins in the garage, spend them on engine, wheel and suspension upgrades, unlock Meadow, Dunes, Canyon, Alpine and Volcano, and chase each vehicle's best distance. All artwork and audio are generated in code, so the game ships with no external asset files or network dependencies. The UI is English by default, with a visible EN / 中文 switch and a full Chinese translation.
+A six-world off-road campaign built on Phaser 3, Matter.js and Vite. Drive, walk, gallop or hover eleven vehicles across 24 levels on Earth, the Moon, Mars, deep space, Heaven and Hell; shoot hostile creatures, meet travellers, transform into an aether form, and earn bronze/silver/gold medals. The original five-stage endless mode is still there for pure distance runs. All artwork and audio are generated in code, so the game ships with no external asset files or runtime network calls.
 
 **Play online:** <https://GoddoNebianU.github.io/hill-climb-racing/>
 
 ## Screenshots
 
-![Title screen with the EN / 中文 switch](screenshots/menu.png)
+![Title screen with the continue level, Journey, Garage and the aether-capable Cloud](screenshots/menu.png)
 
-![Driving across the meadow with the HUD, coins and fuel bar](screenshots/gameplay.png)
+![Journey: six chapters, four levels each, per-level medal and best records](screenshots/journey.png)
 
-![Wide phone view with touch pedals and a fuel can ahead](screenshots/mobile.png)
+![Garage page 1: the original five cars with upgrades and per-vehicle stats](screenshots/garage-page1.png)
 
-![Garage with the coin balance, three upgrades and five vehicles](screenshots/garage.png)
+![Garage page 2: Spider, Horse, Cloud, Alien, Broom and Rocket](screenshots/garage.png)
 
-![Stage select: Meadow and Dunes open, later stages locked behind distance targets](screenshots/stages.png)
+![Earth on the Spider walker, with the HERDER NPC and a gunner](screenshots/world-earth.png)
 
-![Run results banking the run's coins into the total balance](screenshots/results-coins.png)
+![Moon on the Rocket: low gravity, star field and a planet on the horizon](screenshots/world-moon.png)
 
-![Garage usable on a 390×844 phone viewport](screenshots/garage-mobile.png)
+![Mars on the Horse: dust, red plateaus and hostile gunners](screenshots/world-mars.png)
 
-## Features
+![Deep space on the Alien saucer: near-weightless terrain and incoming meteors](screenshots/world-space.png)
 
-- **Five stages, one endless climb each** — Meadow, Dunes, Canyon, Alpine and Volcano have distinct noise octaves, crest and kicker spacing, cliff drop limits, ground friction and colour palettes. Each stage keeps its own best; the next unlocks with distance on the previous one.
-- **Wide phone field of view** — the run camera targets about 760 world pixels across a phone screen (1:1 on desktop) and inverse-scales the HUD, overlays and backdrop, so a 390 px viewport shows more than twice the road of the old fixed view.
-- **Five vehicles with real differences** — Jeep, Pickup, Buggy, Monster and Rally vary in chassis length and height, wheel radius, axle track, ride height, mass, torque, top speed, suspension, grip and air control. The garage previews each shape with power / grip / air pips.
-- **Physical driving model** — long chassis on a triangulated spring axle; torque-scaled traction with wheelspin, rolling resistance, speed-squared drag, slope stabilisation, suspension travel and belly scraping. Landing feedback scales camera shake, dust, sound and bonus points with the vertical speed at touchdown.
-- **Believable proportions** — 156–196 px chassis with wheel wells cut into the body and 18–33 px wheels, instead of a short body on oversized tyres.
-- **Endless procedural terrain** — per-stage simplex heightfields with crests, launch kickers and cliff drops, generated ahead of the camera and pruned behind it.
-- **Fuel pressure** — the tank drains continuously, drains much faster under throttle, and empties into an `OUT OF FUEL` game over unless you collect fuel cans (+30).
-- **Score loop** — distance in metres, live speed, coins, points; a completed 360° flip awards `+150`, and airtime over 0.7 s awards `24 × seconds`.
-- **Garage economy** — collected coins are banked once at the results screen; spend 150 / 400 / 900 coins on three levels each of engine torque (`×1.0 → ×1.45`), wheel radius (`×1.0 → ×1.15`) and suspension stiffness (`+0 → +30%`). Upgrade effects feed the Matter.js bodies, not just the UI numbers.
-- **No double-counted coins** — the run tally is settled exactly once, so crashing on the fuel-out frame, restarting, opening the garage or returning to the menu cannot bank the same coins twice.
-- **Focus pause** — losing window focus or switching tabs pauses Matter physics, stops the engine loop and shows the pause overlay; returning to the page never resumes the run automatically.
-- **Crash detection** — landing on the roof, flipping over, the driver's head touching the terrain, or a hard chassis impact ends the run.
-- **Persistence** — coins, upgrade levels, the selected vehicle and stage, and per-vehicle / per-stage bests live in `localStorage`; the pre-economy `hcd.bestDistance` value is folded into the Jeep record without being deleted.
-- **English / 中文 UI** — a visible two-segment switch in the main menu, garage, stage select, HUD and pause/game-over overlays; switching updates every label immediately, persists in `localStorage`, and sets `<html lang>` (`en` or `zh-CN`).
-- **Keyboard, mouse and touch** — on-screen GAS/BRAKE pedals, pause/restart/menu overlays, garage purchases, card-wide vehicle taps, stage cards and a mute toggle.
-- **Self-contained presentation** — canvas-generated sky, sun, clouds, hills, five vehicles, coins and ground, plus synthesized Howler.js engine, impact, scrape and UI sound buffers.
+![Heaven on the Cloud: updrafts, warm light and seraph guardians](screenshots/world-heaven.png)
+
+![Hell on the Broom: heavy gravity, brimstone terrain and vent hazards](screenshots/world-hell.png)
+
+![Combat: a bolt in flight, a gunner, an NPC and the hull bar](screenshots/combat.png)
+
+![Aether transformation: wings out, wheels off the ground, energy orbs underneath](screenshots/transform.png)
+
+![Level clear: medal, time, best and the next unlock](screenshots/results.png)
+
+![Garage at 390×844 with four vehicles per page and touch-sized controls](screenshots/garage-mobile.png)
+
+The 390×844 captures for every world are stored as `screenshots/world-*-mobile.png`; `journey-mobile.png` and `endless-mobile.png` cover the two select modes on a phone.
+
+## What is in the expansion
+
+- **Six worlds with real rule changes** — gravity, surface friction, drag, fuel burn and air control are per-world data. Moon jumps float; space is nearly weightless; Hell is heavy, hot and fast to drain the tank.
+- **24 levels in six chapters** — four runs per world with increasing distance goals, faster medal targets, tighter enemy spacing and their own terrain seed. Bronze is a finish, silver and gold are time thresholds.
+- **A branching endgame** — Earth → Moon → Mars → Space unlocks in order. After Space, **Heaven and Hell both open**: choose ascension or descent, each with a different hazard and roster.
+- **Eleven vehicles, five locomotion families** — the original Jeep, Pickup, Buggy, Monster and Rally sit beside the Spider walker, Horse (stride bursts), Somersault Cloud (hover), Alien saucer (hover), Broom (fast hover) and Rocket (thrust-assisted wheels).
+- **Aether transformation** — press `T` or the on-screen button in any campaign level to trade wheels for wings, hover at hull height, gain a faster star weapon and a different handling curve. Press again to return.
+- **Combat, NPCs and projectiles** — every vehicle fires its own projectile (`F` or **FIRE**). Crawlers, hounds, wisps, gunners, drones, seraphs and imps chase, shoot or hold posts; friendly herders, astronauts, settlers, traders, heralds and lost souls restore fuel/hull on contact.
+- **World hazards** — Mars dust storms push the car, space meteor showers fall on the run line, Hell's brimstone vents erupt under the wheels, Heaven's updrafts lift a held throttle. Moon and Earth are clean runs.
+- **Hull and failure variety** — a 100-point hull bar joins the fuel bar; enemy shots, contact, vents and meteors can wreck the run, with specific game-over causes.
+- **The original five stages remain** — Journey → **Endless** keeps Meadow, Dunes, Canyon, Alpine and Volcano with their noise profiles, palettes, distance unlock chain and per-stage bests.
+- **Per-level records** — best distance, fastest finish and highest medal persist per level; chapter clearing is computed from those records and drives the next unlock.
+- **Mobile viewport kept** — 390×844 keeps the inverse-scaled HUD, touch pedals, pause/mute/language controls and now adds FIRE/TRANSFORM above the pedals without covering the road.
+- **Persistence and migration** — coins, upgrades, vehicle, stage, endless bests, selected level/chapter/mode and mission records live in `localStorage` (`hcd.progress.v1`). Older saves and `hcd.bestDistance` still migrate.
+- **English / 中文** — the whole campaign UI, HUD, results, vehicle/world descriptions and hazards are translated; the switch stays visible on the menu, Journey, Garage, HUD and overlays.
+
+## Worlds
+
+| World | Gravity | Friction | Fuel burn | Hazard | Signature enemies |
+| --- | ---: | ---: | ---: | --- | --- |
+| Earth | 0.80 | 1.00 | 1.00 | — | crawler, wisp, gunner |
+| Moon | 0.32 | 0.82 | 0.90 | — | wisp, crawler, drone |
+| Mars | 0.62 | 0.90 | 1.08 | dust storm | gunner, hound, wisp |
+| Deep Space | 0.20 | 0.68 | 0.78 | meteors | drone, wisp, gunner |
+| Heaven | 0.44 | 0.96 | 0.82 | updraft | seraph, wisp, drone |
+| Hell | 1.02 | 1.12 | 1.20 | brimstone vents | imp, hound, gunner |
+
+Goals start at 250 m on Earth and reach 1100 m in the last Hell run. Gold and silver times scale with the goal; the results screen shows the exact thresholds.
+
+## Vehicles
+
+| Vehicle | Family | Weapon | Character |
+| --- | --- | --- | --- |
+| Jeep | wheels | bolt | balanced all-rounder |
+| Pickup | wheels | bolt | heavy, stable, slower |
+| Buggy | wheels | bolt | light, soft, air-happy |
+| Monster | wheels | bolt | huge tyres, huge grip, slow |
+| Rally | wheels | bolt | fastest car, low and fragile |
+| Spider | walker | venom | climbs, slow, high grip |
+| Horse | gallop | shard | stride bursts, loose grip |
+| Cloud | hover | star | floats over terrain |
+| Alien | hover | plasma | saucer with a heavy cannon |
+| Broom | hover | hex | very fast, very light |
+| Rocket | thrust | rocket | highest top speed, jet shove |
+
+Every vehicle has its own chassis size, wheel/feet radius, axle, mass, torque, top speed, suspension, grip, air control, weapon and hover height. Garage upgrades (engine, wheels, suspension) multiply those numbers for every vehicle.
 
 ## Controls
 
@@ -54,14 +98,16 @@ An endless off-road hill climber built with Phaser 3, Matter.js and Vite. Drive 
 | --- | --- | --- |
 | Throttle | `→` or `D` | Hold **GAS** |
 | Brake / reverse | `←` or `A` | Hold **BRAKE** |
+| Fire projectile | `F` | **FIRE** |
+| Transform / revert | `T` | **TRANSFORM** |
 | Rotate in mid-air | `→` / `D` (backflip), `←` / `A` (frontflip) | Same pedals |
-| Pause / resume | `P` or `Esc` | Pause button (top right) |
-| Mute | `M` | Speaker button (top right) |
-| Open garage | `G` (main menu) | **GARAGE** on the menu or results screen |
-| Choose stage | `S` (main menu) | **STAGES** on the menu, or the stage chip in the garage |
-| Switch language | — | **EN / 中文** switch (menu, garage, stage select, HUD, overlays) |
-| Restart after a crash | `Enter` or `R` | **RESTART** |
-| Back to title | — | **MAIN MENU** on pause / game over |
+| Pause / resume | `P` or `Esc` | Pause button |
+| Mute | `M` | Speaker button |
+| Journey / level select | — | **JOURNEY** on the menu or results |
+| Open garage | `G` (menu) | **GARAGE** on the menu |
+| Switch language | — | **EN / 中文** switch |
+| Restart after a result | `Enter` or `R` | **RESTART** |
+| Next level | — | **NEXT LEVEL** on a clear |
 
 ## Tech stack
 
@@ -78,6 +124,20 @@ An endless off-road hill climber built with Phaser 3, Matter.js and Vite. Drive 
 | Persistence | `localStorage` (`hcd.progress.v1`, legacy `hcd.bestDistance`, `hcd.muted`, `hcd.lang`) |
 | Deployment | GitHub Actions + GitHub Pages |
 
+No new runtime dependency was added for the expansion. Phaser already covers rendering, particles, input and scenes; Matter covers constraints and collisions; Howler synthesizes the new shoot/hurt sounds; GSAP handles overlays; simplex-noise shapes the terrain. A second UI or particle library would duplicate code that already exists, so the expansion keeps the five-library stack.
+
+## Architecture
+
+- `src/vehicles.ts` — 11 vehicle definitions, five locomotion families, upgrade scaling, aether transformation spec.
+- `src/worlds.ts` — gravity, friction, drag, fuel burn, palettes, hazards, enemy/NPC rosters and sky styles.
+- `src/chapters.ts` — 24 level definitions, goals, medal thresholds, unlock rules and mission records.
+- `src/enemies.ts` / `src/combat.ts` — creature stats, projectile maths, overlap checks, hull damage and rewards.
+- `src/progression.ts` — garage economy, campaign state, endless stage state and run settlement.
+- `src/scenes/GameScene.ts` — orchestration: terrain streaming, combat, hazards, transformation, HUD and results.
+- `src/textures.ts` / `src/Backdrop.ts` — procedural vehicles, creatures, wings, projectiles, skies and parallax.
+
+All balance rules, world physics, medal and unlock logic are pure and unit-tested without a browser.
+
 ## Quick start
 
 Requires **Bun 1.4+**.
@@ -85,10 +145,10 @@ Requires **Bun 1.4+**.
 ```bash
 bun install
 bun run dev
-bun test        # progression, save migration and economy tests
+bun test        # 74 tests covering worlds, vehicles, chapters, combat, save and progression
 ```
 
-Open <http://localhost:5173> and press **START ENGINE**. Click or tap the page once so the browser can start audio.
+Open <http://localhost:5173>. Click or tap the page once so the browser can start audio.
 
 Production build and local preview:
 
@@ -97,27 +157,38 @@ bun run build     # tsc --noEmit && vite build
 bun run preview
 ```
 
-The Vite `base` is `./`, so `dist/` also works under a subpath such as the GitHub Pages project URL.
+The Vite `base` is `./`, so `dist/` also works under a GitHub Pages subpath.
 
 ## How it plays
 
-Throttle builds wheel speed and climbs hills; releasing both pedals lets the car settle. Crests, kickers and cliff lips launch the car, and holding a direction in the air rotates it for flips. Watch the fuel bar: cruising burns `0.45` units/s, throttle adds `2.4`, and braking adds `0.85`. Fuel cans spawn ahead of the camera and restore `30` units. The run ends when the tank empties, the driver's head hits the terrain, the car lands on its roof, it flips over, or a hard chassis impact breaks it. There is no victory screen — each stage is endless until one of those endings.
+Pick a level in **JOURNEY** or press **START ENGINE** to continue the selected run. The tank drains continuously and much faster under throttle; fuel cans restore 30. Coins fund garage upgrades and are banked once at the result screen. Reach the level goal before the hull or tank empties to clear it; your time decides bronze, silver or gold. A finish writes the level's best distance, fastest time, medal and unlocks the next level. Clearing all four levels of a chapter opens the next world; after Space, Heaven and Hell both open.
 
-Coins are only banked when a run ends and the results panel appears. Open the garage from the menu or the results panel, buy upgrades, switch vehicles, or open STAGES to pick terrain. Distance on a stage unlocks the next: `120 m` on Meadow opens Dunes, then `220 m` on Dunes opens Canyon, `320 m` on Canyon opens Alpine and `440 m` on Alpine opens Volcano. The old `hcd.bestDistance` value is migrated into the Jeep record without being deleted, so existing saves keep their record.
+Crashing, landing on the roof, losing the driver to the terrain, enemy fire, vents and meteors all end the run. Campaign results also keep the distance record even on a failed run.
+
+The **Endless** tab keeps the original five-stage loop intact: Meadow, Dunes, Canyon, Alpine and Volcano each have their own noise, palette, friction and distance-gated unlock, with per-stage bests and no level goal.
 
 ## Verification notes
 
 Measured on this checkout (Bun 1.4.5, Chromium, 2026-12-14):
 
-- `bun test` passes: 43 tests / 2,318 assertions across `tests/progression.test.ts`, `tests/save.test.ts`, `tests/stages.test.ts`, `tests/viewport.test.ts` and `tests/impact.test.ts` (garage prices and levels, five-vehicle specs, stage unlock chain, stage profile shape, viewport zoom and layer transforms, landing-feedback thresholds, settlement idempotence, save migration and reload persistence).
+- `bun test` passes: **74 tests / 3,044 assertions** across worlds, vehicles, chapters, combat, save migration, progression, stages, viewport and impact feedback.
 - `bun run typecheck` passes (`tsc --noEmit`).
-- `bun run build` passes: Vite emits `dist/` with a 1,495.29 kB JS bundle (427.00 kB gzip) and a 0.28 kB CSS file.
-- Chromium at 1280×800 and 390×844 captured the menu, garage, stage select, a real run and the results overlay. Selecting Dunes through its stage card persisted `stage: "dunes"`; tapping the Rally card body persisted `vehicle: "rally"`. No page exceptions were observed.
-- Field of view: 390×844 computes to `zoom 0.513` / `760 world px` across the screen, while 1280×800 stays at 1:1. HUD, overlays and the backdrop are inverse-scaled, so their pixel coordinates are unchanged at both sizes.
-- Driving telemetry at 60 Hz: 0 → ~9.3 px/step in under a second; no camera shake or impact feedback below 25 m of normal driving; wheel-terrain impacts at kicker drops trigger shake, dust, sound and landing points; a held flip ends in a roof crash and the results overlay.
-- A seeded run banked 23 coins into the 1,000-coin balance (`totalCoins: 1023`) and the results panel showed the run coins, total coins, stage best and vehicle best.
-- Screenshots above are real captures from those runs, stored as PNGs under 300 kB each.
-- The runtime contains no image, audio, or font assets; textures and WAV buffers are generated at boot. The PNGs under `screenshots/` exist only for documentation.
+- `bun run build` passes: Vite emits `dist/` with a **1,557.36 kB** JS bundle (**444.66 kB** gzip) and a 0.28 kB CSS file.
+- Chromium at 1280×720 and 390×844 captured every world plus combat and transformation; the 390×844 HUD keeps the goal, best, speed, fuel, hull and action buttons clear of the road.
+- Earth level 1 was completed in a real run at **250 m / 13.8 s**, earned gold, saved the mission and showed the next-level unlock.
+- **NEXT LEVEL** writes the next level id (`earth-2`) to `hcd.progress.v1` and restarts the run on it.
+- Projectiles hit creatures: a gunner dropped from 4 HP to 3 on a bolt hit; enemy fire reduced the hull from 100 to 86 in the same run.
+- Hazards fire: a meteor landed a 17-damage hit in Space; a brimstone vent dealt 13 damage and set a 2.6 s cooldown in Hell; Mars storms push the chassis.
+- Transformation toggles the vehicle to hover, raises it to 78+ world pixels above the surface, shows wings/aura and switches the HUD label to AETHER; toggling back restores wheel contact.
+- Save/reload preserves coins, vehicle, mode, chapter, level, per-level bests, medals and fastest times.
+- No page exceptions were observed in the checked runs.
+- Screenshots are real Chromium captures; the WebGL stills were captured with SwiftShader so world tints match the shipped renderer.
+
+## Deliberately deferred
+
+- No online leaderboard, accounts or backend; the brief forbids a runtime network dependency, so records stay local.
+- No 3D worlds or rotating cameras; the game is a 2D side-view climber and the expansion keeps that readable silhouette.
+- No new third-party library: the existing stack already covers physics, particles, audio, tweens and noise in less code than a second abstraction would save.
 
 ## License
 

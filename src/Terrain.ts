@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { createNoise2D, type NoiseFunction2D } from 'simplex-noise';
-import { profileHeight, type StageDef } from './stages';
+import { profileHeight, type StageTerrain, type TerrainTheme } from './stages';
 
 export interface SurfacePoint {
   x: number;
@@ -28,15 +28,16 @@ export class Terrain {
   readonly baseY: number;
   readonly points: SurfacePoint[] = [];
 
-  private readonly stage: StageDef;
+  private readonly stage: TerrainTheme;
   private readonly noise: NoiseFunction2D;
   private readonly slabs: { body: MatterJS.BodyType; x: number }[] = [];
   private readonly seed: number;
 
-  constructor(seed: number, stage: StageDef) {
+  constructor(seed: number, stage: TerrainTheme) {
     this.seed = seed;
     this.stage = stage;
-    this.step = stage.terrain.step;
+    const terrain: StageTerrain = stage.terrain;
+    this.step = terrain.step;
     this.baseY = stage.terrain.baseY;
     this.noise = createNoise2D(mulberry32(Math.floor(seed + stage.terrain.seedOffset)));
   }

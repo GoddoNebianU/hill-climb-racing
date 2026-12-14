@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { loadProgress, saveProgress } from '../src/save';
-import type { ProgressData } from '../src/progression';
+import { createDefaultProgress, type ProgressData } from '../src/progression';
 
 const PROGRESS_KEY = 'hcd.progress.v1';
 const LEGACY_BEST_KEY = 'hcd.bestDistance';
@@ -32,12 +32,17 @@ beforeEach(() => {
 });
 
 const FULL_SAVE: ProgressData = {
+  ...createDefaultProgress(),
   totalCoins: 777,
   upgrades: { engine: 2, wheels: 1, suspension: 3 },
   vehicle: 'monster',
-  bests: { jeep: 321, pickup: 12, buggy: 88, monster: 240, rally: 0 },
+  bests: { ...createDefaultProgress().bests, jeep: 321, pickup: 12, buggy: 88, monster: 240 },
   stage: 'canyon',
-  stageBests: { meadows: 310, dunes: 260, canyon: 90, alpine: 0, volcano: 0 },
+  stageBests: { ...createDefaultProgress().stageBests, meadows: 310, dunes: 260, canyon: 90 },
+  mode: 'level',
+  chapter: 'moon',
+  level: 'moon-2',
+  missions: { 'earth-1': { best: 250, medal: 3, seconds: 14 } },
 };
 
 describe('old save migration', () => {
@@ -116,6 +121,10 @@ describe('persistence', () => {
     expect(saved.bests.rally).toBe(12);
     expect(saved.stageBests.dunes).toBe(55);
     expect(saved.stageBests.canyon).toBe(0);
+    expect(saved.level).toBe('earth-1');
+    expect(saved.chapter).toBe('earth');
+    expect(saved.mode).toBe('level');
+    expect(saved.missions).toEqual({});
     expect(loadProgress()).toEqual(saved);
   });
 });
