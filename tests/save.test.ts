@@ -31,15 +31,25 @@ beforeEach(() => {
   store = installStorage();
 });
 
+const FULL_SAVE: ProgressData = {
+  totalCoins: 777,
+  upgrades: { engine: 2, wheels: 1, suspension: 3 },
+  vehicle: 'monster',
+  bests: { jeep: 321, pickup: 12, buggy: 88, monster: 240, rally: 0 },
+  stage: 'canyon',
+  stageBests: { meadows: 310, dunes: 260, canyon: 90, alpine: 0, volcano: 0 },
+};
+
 describe('old save migration', () => {
   test('folds hcd.bestDistance into the jeep record and keeps the legacy key', () => {
     store.set(LEGACY_BEST_KEY, '327');
 
     const progress = loadProgress();
     expect(progress.bests.jeep).toBe(327);
-    expect(progress.bests.truck).toBe(0);
+    expect(progress.bests.pickup).toBe(0);
     expect(progress.totalCoins).toBe(0);
     expect(progress.vehicle).toBe('jeep');
+    expect(progress.stage).toBe('meadows');
     expect(progress.upgrades).toEqual({ engine: 0, wheels: 0, suspension: 0 });
     expect(store.get(LEGACY_BEST_KEY)).toBe('327');
   });
@@ -51,56 +61,61 @@ describe('old save migration', () => {
     const progress = loadProgress();
     expect(progress.bests.jeep).toBe(42);
     expect(progress.totalCoins).toBe(0);
+    expect(progress.stageBests.meadows).toBe(0);
   });
 
   test('a higher legacy best is never discarded', () => {
     store.set(LEGACY_BEST_KEY, '500');
-    store.set(PROGRESS_KEY, JSON.stringify({ bests: { jeep: 100, truck: 20 } }));
+    store.set(PROGRESS_KEY, JSON.stringify({ bests: { jeep: 100, pickup: 20 } }));
 
-    expect(loadProgress().bests).toEqual({ jeep: 500, truck: 20 });
+    const progress = loadProgress();
+    expect(progress.bests.jeep).toBe(500);
+    expect(progress.bests.pickup).toBe(20);
   });
 });
 
 describe('persistence', () => {
-  test('coins, upgrades, vehicle and both bests survive a reload', () => {
-    const saved: ProgressData = {
-      totalCoins: 777,
-      upgrades: { engine: 2, wheels: 1, suspension: 3 },
-      vehicle: 'truck',
-      bests: { jeep: 321, truck: 88 },
-    };
-
-    saveProgress(saved);
+  test('coins, upgrades, vehicle, stage and every best survive a reload', () => {
+    saveProgress(FULL_SAVE);
     const reloaded = loadProgress();
-    expect(reloaded).toEqual(saved);
-    expect(JSON.parse(store.get(PROGRESS_KEY)!)).toEqual(saved);
+    expect(reloaded).toEqual(FULL_SAVE);
+    expect(JSON.parse(store.get(PROGRESS_KEY)!)).toEqual(FULL_SAVE);
   });
 
-  test('switching to the truck persists across a reload', () => {
+  test('switching to a stage and a new vehicle persists across a reload', () => {
     saveProgress({
-      totalCoins: 200,
-      upgrades: { engine: 1, wheels: 0, suspension: 0 },
-      vehicle: 'truck',
-      bests: { jeep: 50, truck: 0 },
+      ...FULL_SAVE,
+      vehicle: 'rally',
+      stage: 'volcano',
+      stageBests: { ...FULL_SAVE.stageBests, volcano: 33 },
     });
 
     const reloaded = loadProgress();
-    expect(reloaded.vehicle).toBe('truck');
-    expect(reloaded.totalCoins).toBe(200);
-    expect(reloaded.upgrades.engine).toBe(1);
+    expect(reloaded.vehicle).toBe('rally');
+    expect(reloaded.stage).toBe('volcano');
+    expect(reloaded.totalCoins).toBe(777);
+    expect(reloaded.upgrades.engine).toBe(2);
+    expect(reloaded.stageBests.volcano).toBe(33);
   });
 
   test('saveProgress refuses to persist malformed values', () => {
     const saved = saveProgress({
       totalCoins: -4,
       upgrades: { engine: 99, wheels: -2, suspension: 1.9 },
-      vehicle: 'truck',
-      bests: { jeep: -1, truck: 12.8 },
+      vehicle: 'truck' as never,
+      stage: 'moon' as never,
+      bests: { jeep: -1, rally: 12.8 } as never,
+      stageBests: { dunes: 55.4, canyon: -9 } as never,
     });
 
     expect(saved.totalCoins).toBe(0);
     expect(saved.upgrades).toEqual({ engine: 3, wheels: 0, suspension: 1 });
-    expect(saved.bests).toEqual({ jeep: 0, truck: 12 });
+    expect(saved.vehicle).toBe('jeep');
+    expect(saved.stage).toBe('meadows');
+    expect(saved.bests.jeep).toBe(0);
+    expect(saved.bests.rally).toBe(12);
+    expect(saved.stageBests.dunes).toBe(55);
+    expect(saved.stageBests.canyon).toBe(0);
     expect(loadProgress()).toEqual(saved);
   });
 });

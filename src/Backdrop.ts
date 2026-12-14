@@ -1,12 +1,15 @@
 import Phaser from 'phaser';
+import type { StagePalette } from './stages';
 import { TEX } from './textures';
 
 /**
  * Fixed-screen parallax environment shared by the menu and the run scene.
- * Layers are TileSprites whose tile position is driven by world scroll.
+ * Everything lives in one container so a zoomed game camera can inverse-scale
+ * the whole background and keep it exactly screen-sized.
  */
 export class Backdrop {
-  readonly sky: Phaser.GameObjects.Image;
+  readonly root: Phaser.GameObjects.Container;
+  private readonly sky: Phaser.GameObjects.Image;
   private readonly sun: Phaser.GameObjects.Image;
   private readonly clouds: Phaser.GameObjects.TileSprite;
   private readonly farHills: Phaser.GameObjects.TileSprite;
@@ -14,35 +17,20 @@ export class Backdrop {
   private cloudDrift = 0;
 
   constructor(scene: Phaser.Scene, depth = 0) {
-    this.sky = scene.add
-      .image(0, 0, TEX.sky)
-      .setOrigin(0, 0)
-      .setScrollFactor(0)
-      .setDepth(depth);
-
-    this.sun = scene.add
-      .image(0, 0, TEX.sun)
-      .setScrollFactor(0)
-      .setDepth(depth + 0.1);
-
+    this.sky = scene.add.image(0, 0, TEX.sky).setOrigin(0, 0).setScrollFactor(0);
+    this.sun = scene.add.image(0, 0, TEX.sun).setScrollFactor(0);
     this.clouds = scene.add
       .tileSprite(0, 0, 100, 320, TEX.clouds)
       .setOrigin(0, 0)
       .setScrollFactor(0)
-      .setDepth(depth + 0.2)
       .setAlpha(0.45);
+    this.farHills = scene.add.tileSprite(0, 0, 100, 600, TEX.hillsFar).setOrigin(0, 0).setScrollFactor(0);
+    this.nearHills = scene.add.tileSprite(0, 0, 100, 600, TEX.hillsNear).setOrigin(0, 0).setScrollFactor(0);
 
-    this.farHills = scene.add
-      .tileSprite(0, 0, 100, 600, TEX.hillsFar)
-      .setOrigin(0, 0)
+    this.root = scene.add
+      .container(0, 0, [this.sky, this.sun, this.clouds, this.farHills, this.nearHills])
       .setScrollFactor(0)
-      .setDepth(depth + 0.3);
-
-    this.nearHills = scene.add
-      .tileSprite(0, 0, 100, 600, TEX.hillsNear)
-      .setOrigin(0, 0)
-      .setScrollFactor(0)
-      .setDepth(depth + 0.4);
+      .setDepth(depth);
 
     this.layout(scene.scale.width, scene.scale.height);
   }
@@ -59,7 +47,24 @@ export class Backdrop {
     this.farHills.setPosition(0, farY).setSize(width, 600);
     this.nearHills.setPosition(0, nearY).setSize(width, 600);
 
-    this.sun.setDisplaySize(400, 400).setPosition(width * 0.72, height * 0.235);
+    this.sun
+      .setDisplaySize(400, 400)
+      .setPosition(width * 0.72, height * 0.235)
+      .setAlpha(width < 560 ? 0.45 : 1);
+  }
+
+  /** Recolors the sky and ridges so each stage reads differently at a glance. */
+  applyStage(palette: StagePalette): void {
+    this.sky.setTint(palette.skyTint);
+    this.sun.setTint(palette.sunTint);
+    this.farHills.setTint(palette.hillTint);
+    this.nearHills.setTint(palette.hillTint);
+  }
+
+  /** Inverse-scales the layer so a zoomed camera still fills the screen. */
+  setScreenScale(scale: number, width: number, height: number): void {
+    this.root.setScale(scale);
+    this.root.setPosition((width / 2) * (1 - scale), (height / 2) * (1 - scale));
   }
 
   update(scrollX: number, deltaMs: number, speed = 1): void {
@@ -71,10 +76,6 @@ export class Backdrop {
   }
 
   destroy(): void {
-    this.sky.destroy();
-    this.sun.destroy();
-    this.clouds.destroy();
-    this.farHills.destroy();
-    this.nearHills.destroy();
+    this.root.destroy(true);
   }
 }

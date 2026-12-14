@@ -1,15 +1,17 @@
 import Phaser from 'phaser';
+import Matter from 'matter-js';
 import gsap from 'gsap';
 import { Backdrop } from '../Backdrop';
 import { Terrain } from '../Terrain';
 import { Vehicle, HEAD_RADIUS } from '../Vehicle';
 import { TEX, COIN_TEX_SIZE, FUEL_TEX_W, FUEL_TEX_H } from '../textures';
 import { audio } from '../audio';
-import { onLanguageChange, t, type TranslationKey } from '../i18n';
+import { onLanguageChange, t, STAGE_NAME_KEYS, type TranslationKey } from '../i18n';
 import { loadProgress, saveProgress } from '../save';
 import {
   bankRunCoins,
   createRunTally,
+  setStageBest,
   setVehicleBest,
   tallyCoin,
   vehicleSpec,
@@ -17,6 +19,15 @@ import {
   type RunTally,
   type VehicleId,
 } from '../progression';
+import {
+  STAGE_IDS,
+  isStageUnlocked,
+  stageById,
+  type StageDef,
+  type StageId,
+} from '../stages';
+import { computeViewport, screenLayerTransform } from '../viewport';
+import { landingFeedback } from '../impact';
 import {
   COLORS,
   addText,
@@ -54,6 +65,7 @@ interface Pedal {
   graphics: Phaser.GameObjects.Graphics;
   arrow: Phaser.GameObjects.Text;
   label: Phaser.GameObjects.Text;
+  hitArea: Phaser.Geom.Circle;
   radius: number;
   active: boolean;
 }
@@ -69,6 +81,7 @@ const MAX_FUEL = 100;
 const FUEL_CAN_VALUE = 30;
 const PX_PER_METER = 30;
 const KMH_PER_SPEED = (60 * 3.6) / PX_PER_METER;
+const HUD_DEPTH = 100;
 
 export class GameScene extends Phaser.Scene {
   private state: RunState = 'run';
@@ -76,6 +89,10 @@ export class GameScene extends Phaser.Scene {
   private vehicle!: Vehicle;
   private terrainGfx!: Phaser.GameObjects.Graphics;
   private backdrop!: Backdrop;
+  private stage!: StageDef;
+  private stageBest = 0;
+  private newStageId: StageId | null = null;
+  private viewZoom = 1;
 
   private coins: CoinItem[] = [];
   private fuelCans: FuelItem[] = [];
@@ -96,11 +113,16 @@ export class GameScene extends Phaser.Scene {
   private brakePointerId: number | null = null;
 
   private grounded = false;
+  private wasGrounded = false;
+  private prevVy = 0;
   private wasAirborne = false;
   private airTime = 0;
   private airRotation = 0;
   private airFlipsAwarded = 0;
   private prevAngle = 0;
+  private shakeCooldown = 0;
+  private impactCooldown = 0;
+  private scrapeCooldown = 0;
 
   private dustTimer = 0;
   private smokeTimer = 0;
@@ -110,6 +132,7 @@ export class GameScene extends Phaser.Scene {
 
   private hud!: Phaser.GameObjects.Container;
   private leftPanel!: Phaser.GameObjects.Graphics;
+  private stageText!: Phaser.GameObjects.Text;
   private distanceText!: Phaser.GameObjects.Text;
   private bestText!: Phaser.GameObjects.Text;
   private speedText!: Phaser.GameObjects.Text;
@@ -153,16 +176,25 @@ export class GameScene extends Phaser.Scene {
     this.maxDistance = 0;
     this.progress = loadProgress();
     this.vehicleId = this.progress.vehicle;
+    this.stage = stageById(this.progress.stage);
     this.runTally = createRunTally();
     this.bestDistance = this.progress.bests[this.vehicleId];
+    this.stageBest = this.progress.stageBests[this.stage.id];
+    this.newStageId = null;
     this.keyGas = false;
     this.keyBrake = false;
     this.gasPointerId = null;
     this.brakePointerId = null;
+    this.grounded = false;
+    this.wasGrounded = false;
+    this.prevVy = 0;
     this.airTime = 0;
     this.airRotation = 0;
     this.airFlipsAwarded = 0;
     this.wasAirborne = false;
+    this.shakeCooldown = 0;
+    this.impactCooldown = 0;
+    this.scrapeCooldown = 0;
     this.overlayLayer = null;
     this.overlayKind = null;
     this.overTitleKey = 'over.wrecked';
@@ -170,17 +202,18 @@ export class GameScene extends Phaser.Scene {
     this.gsapTweens = [];
 
     this.backdrop = new Backdrop(this, 0);
-    this.terrain = new Terrain(Math.random() * 1e9);
-    this.terrain.ensure(this, 3200);
+    this.backdrop.applyStage(this.stage.palette);
+    this.terrain = new Terrain(Math.random() * 1e9, this.stage);
+    this.terrain.ensure(this, 3600);
 
     this.terrainGfx = this.add.graphics().setDepth(10);
 
     this.dust = this.add
       .particles(0, 0, TEX.particle, {
         lifespan: { min: 380, max: 820 },
-        speed: { min: 25, max: 110 },
-        scale: { start: 0.65, end: 0 },
-        alpha: { start: 0.45, end: 0 },
+        speed: { min: 25, max: 120 },
+        scale: { start: 0.7, end: 0 },
+        alpha: { start: 0.5, end: 0 },
         tint: [0xd8c2a2, 0xc0a985, 0xa8967b],
         gravityY: 150,
         emitting: false,
@@ -202,7 +235,7 @@ export class GameScene extends Phaser.Scene {
     this.sparkle = this.add
       .particles(0, 0, TEX.particle, {
         lifespan: { min: 280, max: 620 },
-        speed: { min: 50, max: 170 },
+        speed: { min: 50, max: 180 },
         scale: { start: 0.55, end: 0 },
         alpha: { start: 0.95, end: 0 },
         tint: [0xffd35c, 0xfff2b0, 0x9df2b0],
@@ -212,18 +245,23 @@ export class GameScene extends Phaser.Scene {
       .setDepth(18);
 
     const spawnX = 300;
+    const spec = vehicleSpec(this.progress);
+    const staged = { ...spec, grip: spec.grip * this.stage.terrain.friction };
     const surfaceY = this.terrain.heightAt(spawnX);
-    this.vehicle = new Vehicle(this, spawnX, surfaceY - 92, vehicleSpec(this.progress));
+    const spawnY = surfaceY - spec.wheelDrop - spec.wheelRadius - 10;
+    this.vehicle = new Vehicle(this, spawnX, spawnY, staged);
     this.startX = spawnX;
     this.prevAngle = this.vehicle.angle;
 
     const cam = this.cameras.main;
-    cam.scrollX = this.vehicle.x - cam.width * 0.36;
-    cam.scrollY = this.vehicle.y - cam.height * 0.62;
     cam.setBackgroundColor('#0a1426');
 
     this.buildHud();
     this.layoutHud();
+    this.applyViewport();
+    const target = this.cameraTarget(0.36, 0.58);
+    cam.scrollX = target.x;
+    cam.scrollY = target.y;
     this.spawnAhead();
 
     this.scale.on('resize', this.handleResize, this);
@@ -282,8 +320,32 @@ export class GameScene extends Phaser.Scene {
   }
 
   /* ---------------------------------------------------------------- */
-  /* Input                                                             */
+  /* View + input                                                      */
   /* ---------------------------------------------------------------- */
+
+  private applyViewport(): void {
+    const width = this.scale.width;
+    const height = this.scale.height;
+    const view = computeViewport(width, height);
+    this.viewZoom = view.zoom;
+    this.cameras.main.setZoom(view.zoom);
+
+    const layer = screenLayerTransform(width, height, view.zoom);
+    this.hud.setScale(layer.scale).setPosition(layer.x, layer.y);
+    this.backdrop.setScreenScale(layer.scale, width, height);
+    this.overlayLayer?.setScale(layer.scale).setPosition(layer.x, layer.y);
+  }
+
+  /** Scroll that puts the car at a fraction of the *visible* world rect. */
+  private cameraTarget(fractionX: number, fractionY: number): { x: number; y: number } {
+    const cam = this.cameras.main;
+    const worldW = cam.width / cam.zoom;
+    const worldH = cam.height / cam.zoom;
+    return {
+      x: this.vehicle.x - cam.width / 2 + (0.5 - fractionX) * worldW,
+      y: this.vehicle.y - cam.height / 2 + (0.5 - fractionY) * worldH,
+    };
+  }
 
   private onGasKey(down: boolean): void {
     this.keyGas = down && this.state === 'run';
@@ -326,14 +388,15 @@ export class GameScene extends Phaser.Scene {
   /* ---------------------------------------------------------------- */
 
   private buildHud(): void {
-    this.hud = this.add.container(0, 0).setScrollFactor(0).setDepth(100);
+    this.hud = this.add.container(0, 0).setScrollFactor(0).setDepth(HUD_DEPTH);
 
     this.leftPanel = this.add.graphics();
-    this.distanceText = addText(this, 0, 0, t('unit.meters', { meters: 0 }), 32, COLORS.ink);
-    this.bestText = addText(this, 0, 0, t('hud.best', { meters: 0 }), 12, COLORS.dim);
-    this.speedText = addText(this, 0, 0, t('hud.speed', { kmh: 0 }), 13, COLORS.dim);
+    this.stageText = addText(this, 0, 0, '', 10, COLORS.accent);
+    this.distanceText = addText(this, 0, 0, t('unit.meters', { meters: 0 }), 30, COLORS.ink);
+    this.bestText = addText(this, 0, 0, t('hud.best', { meters: 0 }), 11, COLORS.dim);
+    this.speedText = addText(this, 0, 0, t('hud.speed', { kmh: 0 }), 12, COLORS.dim);
 
-    const distLabel = addText(this, 0, 0, t('hud.distance'), 10, COLORS.accent);
+    const distLabel = addText(this, 0, 0, t('hud.distance'), 9, COLORS.accent);
     distLabel.setName('distLabel');
 
     this.fuelPanel = this.add.graphics();
@@ -363,8 +426,11 @@ export class GameScene extends Phaser.Scene {
     this.gasPedal = this.buildPedal('gas');
     this.brakePedal = this.buildPedal('brake');
 
+    this.stageText.setText(t('hud.stage', { number: this.stage.number, name: t(STAGE_NAME_KEYS[this.stage.id]) }));
+
     this.hud.add([
       this.leftPanel,
+      this.stageText,
       distLabel,
       this.distanceText,
       this.bestText,
@@ -395,10 +461,13 @@ export class GameScene extends Phaser.Scene {
       .container(0, 0, [graphics, arrow, label])
       .setScrollFactor(0);
     container.setSize(104, 104);
-    container.setInteractive(new Phaser.Geom.Circle(52, 52, 52), Phaser.Geom.Circle.Contains);
+    // Phaser adds the container's display origin before hit-testing, so the
+    // circle is expressed in top-left coordinates (52,52) for a 104 px box.
+    const hitArea = new Phaser.Geom.Circle(52, 52, 52);
+    container.setInteractive(hitArea, Phaser.Geom.Circle.Contains);
     container.input!.cursor = 'pointer';
 
-    const pedal: Pedal = { container, graphics, arrow, label, radius: 52, active: false };
+    const pedal: Pedal = { container, graphics, arrow, label, hitArea, radius: 52, active: false };
     this.renderPedal(pedal);
 
     container.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
@@ -441,8 +510,8 @@ export class GameScene extends Phaser.Scene {
     const h = this.scale.height;
     const margin = 16;
     const narrow = w < 560;
-    const panelW = narrow ? 176 : 216;
-    const panelH = 112;
+    const panelW = narrow ? 192 : 232;
+    const panelH = narrow ? 118 : 128;
 
     this.leftPanel.clear();
     this.leftPanel.fillStyle(COLORS.panel, 0.62);
@@ -450,24 +519,26 @@ export class GameScene extends Phaser.Scene {
     this.leftPanel.lineStyle(1.4, 0xffffff, 0.12);
     this.leftPanel.strokeRoundedRect(margin, margin, panelW, panelH, 16);
 
+    this.stageText.setFontSize(narrow ? 9 : 10).setPosition(margin + 14, margin + 15);
+
     const distLabel = this.hud.getByName('distLabel') as Phaser.GameObjects.Text | null;
-    distLabel?.setPosition(margin + 14, margin + 16);
+    distLabel?.setPosition(margin + 14, margin + 33);
 
     this.distanceText
-      .setFontSize(narrow ? 26 : 32)
-      .setPosition(margin + 14, margin + 42);
-    this.bestText.setPosition(margin + 14, margin + 74);
-    this.speedText.setPosition(margin + 14, margin + 96);
+      .setFontSize(narrow ? 25 : 30)
+      .setPosition(margin + 14, margin + 58);
+    this.bestText.setPosition(margin + 14, margin + 88);
+    this.speedText.setPosition(margin + 14, margin + 106);
 
-    const fuelY = margin + panelH + 10;
+    const fuelY = margin + panelH + 8;
     this.fuelPanel.clear();
     this.fuelPanel.fillStyle(COLORS.panel, 0.62);
-    this.fuelPanel.fillRoundedRect(margin, fuelY, panelW, 46, 14);
+    this.fuelPanel.fillRoundedRect(margin, fuelY, panelW, 44, 14);
     this.fuelPanel.lineStyle(1.4, 0xffffff, 0.12);
-    this.fuelPanel.strokeRoundedRect(margin, fuelY, panelW, 46, 14);
+    this.fuelPanel.strokeRoundedRect(margin, fuelY, panelW, 44, 14);
 
-    this.fuelLabel.setPosition(margin + 14, fuelY + 23);
-    this.fuelBarRect = { x: margin + 58, y: fuelY + 16, w: panelW - 72, h: 14 };
+    this.fuelLabel.setPosition(margin + 14, fuelY + 22);
+    this.fuelBarRect = { x: margin + 58, y: fuelY + 15, w: panelW - 72, h: 14 };
 
     this.pauseButton.setPosition(w - margin - 22, margin + 22);
     this.muteButton.setPosition(w - margin - 22 - 54, margin + 22);
@@ -490,6 +561,9 @@ export class GameScene extends Phaser.Scene {
     const radius = narrow ? 46 : 52;
     for (const pedal of [this.gasPedal, this.brakePedal]) {
       pedal.radius = radius;
+      pedal.hitArea.x = radius;
+      pedal.hitArea.y = radius;
+      pedal.hitArea.radius = radius;
       pedal.container.setSize(radius * 2, radius * 2);
       this.renderPedal(pedal);
     }
@@ -503,7 +577,7 @@ export class GameScene extends Phaser.Scene {
 
   private updateHud(): void {
     this.distanceText.setText(t('unit.meters', { meters: Math.floor(this.maxDistance) }));
-    this.bestText.setText(t('hud.best', { meters: this.bestDistance }));
+    this.bestText.setText(t('hud.best', { meters: this.stageBest }));
     const kmh = Math.round(this.vehicle.speed * KMH_PER_SPEED);
     this.speedText.setText(t('hud.speed', { kmh }));
     this.coinText.setText(String(this.runTally.coins));
@@ -529,6 +603,9 @@ export class GameScene extends Phaser.Scene {
   private applyLanguage(): void {
     const distLabel = this.hud.getByName('distLabel') as Phaser.GameObjects.Text | null;
     distLabel?.setText(t('hud.distance'));
+    this.stageText.setText(
+      t('hud.stage', { number: this.stage.number, name: t(STAGE_NAME_KEYS[this.stage.id]) }),
+    );
     this.fuelLabel.setText(t('hud.fuel'));
     this.hintText.setText(t('hud.hint'));
     this.gasPedal.label.setText(t('hud.gas'));
@@ -616,14 +693,21 @@ export class GameScene extends Phaser.Scene {
     }
 
     const meters = Math.floor(this.maxDistance);
+    const unlockedBefore = new Set(STAGE_IDS.filter((id) => isStageUnlocked(this.progress.stageBests, id)));
     const bank = bankRunCoins(this.progress, this.runTally);
     this.progress = bank.progress;
     this.runTally = bank.tally;
-    const newBest = meters > this.bestDistance;
-    if (newBest) {
+    const newBest = meters > this.stageBest;
+    if (newBest) this.stageBest = meters;
+    if (meters > this.bestDistance) {
       this.bestDistance = meters;
       this.progress = setVehicleBest(this.progress, this.vehicleId, meters);
     }
+    this.progress = setStageBest(this.progress, this.stage.id, meters);
+    this.newStageId =
+      STAGE_IDS.find(
+        (id) => isStageUnlocked(this.progress.stageBests, id) && !unlockedBefore.has(id),
+      ) ?? null;
     saveProgress(this.progress);
     this.overTitleKey = title;
     this.overCauseKey = cause;
@@ -637,14 +721,49 @@ export class GameScene extends Phaser.Scene {
   private onCollisionStart(event: Phaser.Physics.Matter.Events.CollisionStartEvent): void {
     if (this.state !== 'run') return;
     const angle = Math.abs(Phaser.Math.Angle.Wrap(this.vehicle.angle));
-    if (angle < 2.2) return;
 
     for (const pair of event.pairs) {
-      const labels = [pair.bodyA.label, pair.bodyB.label];
-      if (labels.includes('chassis') && labels.includes('terrain')) {
+      const a = pair.bodyA.label;
+      const b = pair.bodyB.label;
+      const wheelTerrain = (a === 'wheel' && b === 'terrain') || (a === 'terrain' && b === 'wheel');
+      if (wheelTerrain) {
+        const wheelBody = a === 'wheel' ? pair.bodyA : pair.bodyB;
+        if (!this.wasGrounded && this.airTime > 0.1 && wheelBody.velocity.y > 3.2) {
+          this.landImpact(wheelBody.velocity.y);
+        }
+        continue;
+      }
+
+      const chassisTerrain = (a === 'chassis' && b === 'terrain') || (a === 'terrain' && b === 'chassis');
+      if (!chassisTerrain) continue;
+
+      if (angle > 2.2) {
         this.endRun('over.causeRoof');
         return;
       }
+
+      const chassisBody = a === 'chassis' ? pair.bodyA : pair.bodyB;
+      const vertical = Math.abs(chassisBody.velocity.y);
+      if (vertical > 16) {
+        this.endRun('over.causeCrash');
+        return;
+      }
+      this.scrape(vertical);
+    }
+  }
+
+  /** Belly scraping: sparks of dirt, a grind, and a small speed penalty. */
+  private scrape(vertical: number): void {
+    if (this.scrapeCooldown > 0) return;
+    this.scrapeCooldown = 0.22;
+    const chassis = this.vehicle.chassis;
+    this.dust.emitParticleAt(chassis.position.x, chassis.position.y + 18, 5 + Math.min(6, Math.round(vertical)));
+    audio.play('scrape');
+    if (vertical > 4) {
+      Matter.Body.setVelocity(chassis, {
+        x: chassis.velocity.x * 0.985,
+        y: chassis.velocity.y * 0.94,
+      });
     }
   }
 
@@ -662,7 +781,7 @@ export class GameScene extends Phaser.Scene {
 
   private drainFuel(dt: number, gas: boolean, brake: boolean): void {
     if (this.fuel <= 0) return;
-    const burn = 0.5 + (gas ? 2.6 : 0) + (brake ? 0.9 : 0);
+    const burn = 0.45 + (gas ? 2.4 : 0) + (brake ? 0.85 : 0);
     this.fuel = Math.max(0, this.fuel - burn * dt);
     if (this.fuel === 0) {
       this.endRun('over.causeFuel', 'over.outOfFuel', true);
@@ -694,13 +813,45 @@ export class GameScene extends Phaser.Scene {
           18,
         );
       }
-      if (this.airTime > 0.35) audio.play('land');
       this.airTime = 0;
       this.airRotation = 0;
       this.airFlipsAwarded = 0;
     }
     this.prevAngle = angle;
     this.wasAirborne = !this.grounded;
+  }
+
+  /**
+   * Landing feedback scales with the vertical speed captured just before the
+   * wheels touched down: small drops rumble, big drops shake and score.
+   */
+  private landImpact(verticalSpeed: number): void {
+    const feedback = landingFeedback(verticalSpeed);
+    if (!feedback.shake || this.impactCooldown > 0) return;
+    this.impactCooldown = 0.3;
+
+    if (this.shakeCooldown <= 0) {
+      this.shakeCooldown = 0.28;
+      this.cameras.main.shake(feedback.shakeDuration, feedback.shakeMagnitude);
+    }
+    if (feedback.sound) audio.play('impact');
+    for (const wheel of this.vehicle.wheels) {
+      this.dust.emitParticleAt(
+        wheel.position.x,
+        wheel.position.y + this.vehicle.wheelRadius * 0.7,
+        feedback.dust,
+      );
+    }
+    if (feedback.points > 0) {
+      this.points += feedback.points;
+      this.popup(
+        t('popup.landBonus', { bonus: feedback.points }),
+        COLORS.green,
+        this.vehicle.x,
+        this.vehicle.y - 110,
+        18,
+      );
+    }
   }
 
   /* ---------------------------------------------------------------- */
@@ -710,15 +861,26 @@ export class GameScene extends Phaser.Scene {
   update(time: number, delta: number): void {
     const dt = Math.min(delta, 50) / 1000;
     const cam = this.cameras.main;
+    this.shakeCooldown = Math.max(0, this.shakeCooldown - dt);
+    this.impactCooldown = Math.max(0, this.impactCooldown - dt);
+    this.scrapeCooldown = Math.max(0, this.scrapeCooldown - dt);
 
-    this.terrain.ensure(this, cam.scrollX + cam.width + 1800);
+    this.terrain.ensure(this, cam.worldView.right + 1600);
 
     if (this.state === 'run') {
       const gas = this.isGas();
       const brake = this.isBrake();
+      const wheels = this.wheelGround();
+      const groundedNow = wheels[0] || wheels[1];
+      this.grounded = groundedNow;
 
-      this.grounded = this.checkGrounded();
-      this.vehicle.drive(gas, brake, this.grounded, this.fuel > 0);
+      const rear = this.vehicle.wheels[0];
+      const front = this.vehicle.wheels[1];
+      const groundAngle = Math.atan2(
+        this.terrain.heightAt(front.position.x) - this.terrain.heightAt(rear.position.x),
+        front.position.x - rear.position.x,
+      );
+      this.vehicle.drive(dt, gas, brake, wheels, this.fuel > 0, groundAngle);
       this.drainFuel(dt, gas, brake);
 
       if (this.state === 'run') {
@@ -726,6 +888,9 @@ export class GameScene extends Phaser.Scene {
           this.maxDistance,
           Math.max(0, (this.vehicle.x - this.startX) / PX_PER_METER),
         );
+        if (!this.wasGrounded && groundedNow && this.airTime > 0.1) {
+          this.landImpact(Math.abs(this.prevVy));
+        }
         this.checkCrash();
         if (this.state === 'run') this.trackAir(dt);
       }
@@ -735,8 +900,11 @@ export class GameScene extends Phaser.Scene {
         this.collectItems();
         this.emitDust(dt, gas, brake);
         this.updateCamera(dt);
-        audio.updateEngine(gas ? 1 : 0, Math.min(1, this.vehicle.speed / 7), true);
+        audio.updateEngine(gas ? 1 : 0, Math.min(1, this.vehicle.speed / 9), true);
       }
+
+      this.wasGrounded = groundedNow;
+      this.prevVy = this.vehicle.chassis.velocity.y;
     } else if (this.state === 'over') {
       this.updateCamera(dt * 0.6);
     }
@@ -744,27 +912,26 @@ export class GameScene extends Phaser.Scene {
     this.vehicle.sync(this.terrain.heightAt(this.vehicle.x));
     this.drawTerrain();
     this.animateItems(time, delta);
-    this.pruneItems(cam.scrollX - 600);
+    this.pruneItems(cam.worldView.left - 600);
     this.updateHud();
-    this.terrain.prune(this, cam.scrollX - 2000);
+    this.terrain.prune(this, cam.worldView.left - 2000);
   }
 
-  private checkGrounded(): boolean {
-    for (const wheel of this.vehicle.wheels) {
+  private wheelGround(): [boolean, boolean] {
+    const test = (wheel: Matter.Body): boolean => {
       const surface = this.terrain.heightAt(wheel.position.x);
-      if (wheel.position.y + this.vehicle.wheelRadius >= surface - 7) return true;
-    }
-    return false;
+      return wheel.position.y + this.vehicle.wheelRadius >= surface - 12;
+    };
+    return [test(this.vehicle.wheels[0]), test(this.vehicle.wheels[1])];
   }
 
   private updateCamera(dt: number): void {
     const cam = this.cameras.main;
-    const targetX = this.vehicle.x - cam.width * 0.36;
-    const targetY = this.vehicle.y - cam.height * 0.62;
+    const target = this.cameraTarget(0.36, 0.58);
     const sx = 1 - Math.pow(0.0008, dt);
     const sy = 1 - Math.pow(0.002, dt);
-    cam.scrollX += (targetX - cam.scrollX) * sx;
-    cam.scrollY += (targetY - cam.scrollY) * sy;
+    cam.scrollX += (target.x - cam.scrollX) * sx;
+    cam.scrollY += (target.y - cam.scrollY) * sy;
     this.backdrop.update(cam.scrollX, dt * 1000, 1);
   }
 
@@ -774,11 +941,13 @@ export class GameScene extends Phaser.Scene {
 
   private drawTerrain(): void {
     const cam = this.cameras.main;
+    const view = cam.worldView;
     const g = this.terrainGfx;
+    const p = this.stage.palette;
     g.clear();
 
-    const left = cam.scrollX - 80;
-    const right = cam.scrollX + cam.width + 80;
+    const left = view.left - 80;
+    const right = view.right + 80;
     const points = this.terrain.points;
     if (points.length < 2) return;
 
@@ -794,71 +963,86 @@ export class GameScene extends Phaser.Scene {
     const first = points[start];
     const last = points[end];
     if (!first || !last) return;
-    const bottom = cam.scrollY + cam.height + 300;
+    const bottom = view.bottom + 300;
 
-    g.fillStyle(0x1c1728, 1);
+    g.fillStyle(p.deep, 1);
     g.beginPath();
     g.moveTo(first.x, first.y);
     for (let i = start + 1; i <= end; i++) {
-      const p = points[i];
-      if (p) g.lineTo(p.x, p.y);
+      const point = points[i];
+      if (point) g.lineTo(point.x, point.y);
     }
     g.lineTo(last.x, bottom);
     g.lineTo(first.x, bottom);
     g.closePath();
     g.fillPath();
 
-    // A lighter worked-soil layer directly under the grass.
-    g.fillStyle(0x2b2139, 0.9);
+    // A lighter worked-soil layer directly under the crust.
+    g.fillStyle(p.soil, 0.9);
     g.beginPath();
     g.moveTo(first.x, first.y + 24);
     for (let i = start + 1; i <= end; i++) {
-      const p = points[i];
-      if (p) g.lineTo(p.x, p.y + 24);
+      const point = points[i];
+      if (point) g.lineTo(point.x, point.y + 24);
     }
     for (let i = end; i >= start; i--) {
-      const p = points[i];
-      if (p) g.lineTo(p.x, p.y + 210);
+      const point = points[i];
+      if (point) g.lineTo(point.x, point.y + 210);
     }
     g.closePath();
     g.fillPath();
 
-    g.lineStyle(40, 0x2b223b, 1);
+    // Thick strokes are offset down by half their width, so their top edge is
+    // the physics surface and the tyres visually rest on the grass.
+    g.lineStyle(40, p.soilEdge, 1);
     g.beginPath();
-    g.moveTo(first.x, first.y);
+    g.moveTo(first.x, first.y + 20);
     for (let i = start + 1; i <= end; i++) {
-      const p = points[i];
-      if (p) g.lineTo(p.x, p.y);
+      const point = points[i];
+      if (point) g.lineTo(point.x, point.y + 20);
     }
     g.strokePath();
 
-    g.lineStyle(14, 0x3fae74, 1);
+    g.lineStyle(14, p.grass, 1);
     g.beginPath();
-    g.moveTo(first.x, first.y);
+    g.moveTo(first.x, first.y + 7);
     for (let i = start + 1; i <= end; i++) {
-      const p = points[i];
-      if (p) g.lineTo(p.x, p.y);
+      const point = points[i];
+      if (point) g.lineTo(point.x, point.y + 7);
     }
     g.strokePath();
 
-    g.lineStyle(3, 0x96f2b6, 0.9);
+    g.lineStyle(3, p.grassLight, 0.9);
     g.beginPath();
-    g.moveTo(first.x, first.y - 4);
+    g.moveTo(first.x, first.y + 1);
     for (let i = start + 1; i <= end; i++) {
-      const p = points[i];
-      if (p) g.lineTo(p.x, p.y - 4);
+      const point = points[i];
+      if (point) g.lineTo(point.x, point.y + 1);
     }
     g.strokePath();
 
     for (let i = start; i <= end; i += 2) {
-      const p = points[i];
-      if (!p) continue;
+      const point = points[i];
+      if (!point) continue;
       const h = this.terrain.hash(i);
-      g.fillStyle(0x453858, 0.4 + h * 0.3);
-      g.fillCircle(p.x + (h - 0.5) * 20, p.y + 22 + h * 88, 1.6 + h * 3.4);
+      g.fillStyle(p.speck, 0.4 + h * 0.3);
+      g.fillCircle(point.x + (h - 0.5) * 20, point.y + 22 + h * 88, 1.6 + h * 3.4);
       if (h > 0.72) {
-        g.lineStyle(1.4, 0x6adf9a, 0.55);
-        g.lineBetween(p.x + 2, p.y - 2, p.x + 5 + h * 3, p.y - 9 - h * 3);
+        g.lineStyle(1.4, p.grassLight, 0.55);
+        g.lineBetween(point.x + 2, point.y - 2, point.x + 5 + h * 3, point.y - 9 - h * 3);
+      }
+      if (h > 0.86) {
+        // Boulders and shrubs poking out of the crust.
+        g.fillStyle(p.soilEdge, 0.95);
+        g.fillEllipse(point.x + 6, point.y - 4, 7 + h * 4, 4 + h * 2);
+      }
+      if (this.stage.id === 'volcano' && h > 0.6) {
+        g.fillStyle(0xff8a3d, 0.35 + h * 0.3);
+        g.fillCircle(point.x + (h - 0.5) * 14, point.y + 6 + h * 18, 1.4 + h);
+      }
+      if (this.stage.id === 'alpine' && h > 0.5) {
+        g.fillStyle(0xffffff, 0.22 + h * 0.2);
+        g.fillEllipse(point.x + 2, point.y - 1, 12 + h * 8, 3.5);
       }
     }
   }
@@ -894,27 +1078,26 @@ export class GameScene extends Phaser.Scene {
 
   private spawnAhead(): void {
     const cam = this.cameras.main;
-    const ahead = cam.scrollX + cam.width + 1800;
-    // A coin group can extend past `ahead`; generate enough terrain for it.
+    const ahead = cam.worldView.right + 1600;
     this.terrain.ensure(this, ahead + 500);
 
     while (this.coinSpawnX < ahead) {
       const start = this.coinSpawnX;
       const count = 4 + Math.floor(Math.random() * 3);
-      const spacing = 42;
+      const spacing = 46;
       const arc = Math.random() < 0.55;
       for (let i = 0; i < count; i++) {
         const x = start + i * spacing;
         const lift = arc ? Math.sin((i / Math.max(1, count - 1)) * Math.PI) * 26 : 0;
-        this.addCoin(x, this.terrain.heightAt(x) - 64 - lift);
+        this.addCoin(x, this.terrain.heightAt(x) - 66 - lift);
       }
-      this.coinSpawnX = start + count * spacing + 310 + Math.random() * 330;
+      this.coinSpawnX = start + count * spacing + 330 + Math.random() * 340;
     }
 
     while (this.fuelSpawnX < ahead) {
       const x = this.fuelSpawnX;
-      this.addFuelCan(x, this.terrain.heightAt(x) - 44);
-      this.fuelSpawnX = x + 3200 + Math.random() * 1600;
+      this.addFuelCan(x, this.terrain.heightAt(x) - 46);
+      this.fuelSpawnX = x + 3000 + Math.random() * 1500;
     }
   }
 
@@ -959,9 +1142,9 @@ export class GameScene extends Phaser.Scene {
       const coin = this.coins[i];
       if (!coin) continue;
       const near =
-        Math.hypot(coin.x - chassis.position.x, coin.y - chassis.position.y) < 70 ||
+        Math.hypot(coin.x - chassis.position.x, coin.y - chassis.position.y) < 76 ||
         wheels.some(
-          (wheel) => Math.hypot(coin.x - wheel.position.x, coin.y - wheel.position.y) < 54,
+          (wheel) => Math.hypot(coin.x - wheel.position.x, coin.y - wheel.position.y) < 58,
         );
       if (!near) continue;
 
@@ -980,7 +1163,7 @@ export class GameScene extends Phaser.Scene {
           duration: 0.28,
           ease: 'back.out(2)',
           onComplete: () => {
-            this.gsapTweens = this.gsapTweens.filter((t) => t !== pulse);
+            this.gsapTweens = this.gsapTweens.filter((tween) => tween !== pulse);
           },
         },
       );
@@ -991,9 +1174,9 @@ export class GameScene extends Phaser.Scene {
       const can = this.fuelCans[i];
       if (!can) continue;
       const near =
-        Math.hypot(can.x - chassis.position.x, can.y - chassis.position.y) < 86 ||
+        Math.hypot(can.x - chassis.position.x, can.y - chassis.position.y) < 92 ||
         wheels.some(
-          (wheel) => Math.hypot(can.x - wheel.position.x, can.y - wheel.position.y) < 66,
+          (wheel) => Math.hypot(can.x - wheel.position.x, can.y - wheel.position.y) < 70,
         );
       if (!near) continue;
 
@@ -1012,7 +1195,7 @@ export class GameScene extends Phaser.Scene {
     if (this.grounded && (gas || brake) && this.vehicle.speed > 0.8 && this.dustTimer > 0.05) {
       this.dustTimer = 0;
       const wheel = this.vehicle.wheels[gas ? 0 : 1];
-      this.dust.emitParticleAt(wheel.position.x, wheel.position.y + 16, gas ? 2 : 1);
+      this.dust.emitParticleAt(wheel.position.x, wheel.position.y + this.vehicle.wheelRadius * 0.7, gas ? 2 : 1);
     }
 
     this.smokeTimer += dt;
@@ -1021,7 +1204,7 @@ export class GameScene extends Phaser.Scene {
       const chassis = this.vehicle.chassis;
       const cos = Math.cos(chassis.angle);
       const sin = Math.sin(chassis.angle);
-      const lx = -58;
+      const lx = -this.vehicle.bodyWidth / 2 + 8;
       const ly = 26;
       this.smoke.emitParticleAt(
         chassis.position.x + lx * cos - ly * sin,
@@ -1033,8 +1216,9 @@ export class GameScene extends Phaser.Scene {
 
   private popup(text: string, color: string, x: number, y: number, size = 22): void {
     const cam = this.cameras.main;
-    const visibleX = Phaser.Math.Clamp(x, cam.scrollX + 80, cam.scrollX + cam.width - 80);
-    const visibleY = Phaser.Math.Clamp(y, cam.scrollY + 60, cam.scrollY + cam.height - 120);
+    const view = cam.worldView;
+    const visibleX = Phaser.Math.Clamp(x, view.left + 80, view.right - 80);
+    const visibleY = Phaser.Math.Clamp(y, view.top + 60, view.bottom - 120);
     const label = addText(this, visibleX, visibleY, text, size, color).setOrigin(0.5).setDepth(40);
     label.setStroke('#071324', 5);
     const tween = gsap.to(label, {
@@ -1044,7 +1228,7 @@ export class GameScene extends Phaser.Scene {
       ease: 'power2.out',
       onComplete: () => {
         label.destroy();
-        this.gsapTweens = this.gsapTweens.filter((t) => t !== tween);
+        this.gsapTweens = this.gsapTweens.filter((tweenItem) => tweenItem !== tween);
       },
     });
     this.gsapTweens.push(tween);
@@ -1060,6 +1244,7 @@ export class GameScene extends Phaser.Scene {
     this.overlayLayer?.destroy(true);
     this.overlayLayer = null;
     this.overlayKind = null;
+    this.langSwitch.container.setVisible(true);
   }
 
   private overlayBase(width: number, height: number, panelW: number, panelH: number): {
@@ -1068,7 +1253,11 @@ export class GameScene extends Phaser.Scene {
     cx: number;
     cy: number;
   } {
+    this.langSwitch.container.setVisible(false);
     const layer = this.add.container(0, 0).setScrollFactor(0).setDepth(300);
+    const transform = screenLayerTransform(width, height, this.viewZoom);
+    layer.setScale(transform.scale).setPosition(transform.x, transform.y);
+
     const dim = this.add
       .rectangle(0, 0, width, height, 0x020711, 0.68)
       .setOrigin(0)
@@ -1150,70 +1339,99 @@ export class GameScene extends Phaser.Scene {
     const w = this.scale.width;
     const h = this.scale.height;
     const panelW = Math.min(440, w - 40);
-    const panelH = Math.min(510, h - 40);
+    const panelH = Math.min(600, h - 40);
     const { layer, cx, cy } = this.overlayBase(w, h, panelW, panelH);
 
     const titleColor = this.overTitleKey === 'over.outOfFuel' ? COLORS.accent : COLORS.red;
-    const title = addText(this, cx, cy - panelH * 0.41, t(this.overTitleKey), 34, titleColor).setOrigin(
+    const title = addText(this, cx, cy - panelH * 0.43, t(this.overTitleKey), 34, titleColor).setOrigin(
       0.5,
     );
-    const cause = addText(this, cx, cy - panelH * 0.335, t(this.overCauseKey), 14, COLORS.dim).setOrigin(
+    const cause = addText(this, cx, cy - panelH * 0.37, t(this.overCauseKey), 13, COLORS.dim).setOrigin(
       0.5,
     );
-    layer.add([title, cause]);
+    const stageName = t(STAGE_NAME_KEYS[this.stage.id]);
+    const stageLine = addText(
+      this,
+      cx,
+      cy - panelH * 0.32,
+      t('menu.stageLine', { number: this.stage.number, name: stageName }),
+      12,
+      COLORS.accent,
+    ).setOrigin(0.5);
+    layer.add([title, cause, stageLine]);
 
     const meters = Math.floor(this.maxDistance);
     const rows: { label: string; value: string; accent?: boolean }[] = [
       { label: t('over.distance'), value: t('unit.meters', { meters }) },
+      { label: t('over.stageBest'), value: t('unit.meters', { meters: this.stageBest }), accent: this.overNewBest },
       { label: t('over.coins'), value: `${this.runTally.coins}` },
       { label: t('over.totalCoins'), value: `${this.progress.totalCoins}`, accent: true },
       { label: t('over.points'), value: `${this.points}` },
-      {
-        label: t('over.best'),
-        value: this.overNewBest
-          ? t('over.newBest', { meters: this.bestDistance })
-          : t('unit.meters', { meters: this.bestDistance }),
-        accent: this.overNewBest,
-      },
+      { label: t('over.best'), value: t('unit.meters', { meters: this.bestDistance }) },
     ];
 
-    const rowStart = cy - panelH * 0.245;
-    const rowStep = panelH * 0.061;
+    const rowStart = cy - panelH * 0.25;
+    const rowStep = panelH * 0.052;
     rows.forEach((row, index) => {
       const y = rowStart + index * rowStep;
-      const label = addText(this, cx - panelW * 0.34, y, row.label, 13, COLORS.dim);
+      const label = addText(this, cx - panelW * 0.34, y, row.label, 12, COLORS.dim);
       const value = addText(
         this,
         cx + panelW * 0.34,
         y,
         row.value,
-        17,
+        16,
         row.accent ? COLORS.accent : COLORS.ink,
       ).setOrigin(1, 0.5);
       layer.add([label, value]);
     });
 
-    const buttonH = Math.min(48, panelH * 0.105);
+    let buttonShift = 0;
+    if (this.newStageId) {
+      const unlocked = addText(
+        this,
+        cx,
+        cy + panelH * 0.075,
+        `${t('over.newStage')} · ${t(STAGE_NAME_KEYS[this.newStageId])}`,
+        14,
+        COLORS.green,
+      ).setOrigin(0.5);
+      layer.add(unlocked);
+      const glow = gsap.to(unlocked, {
+        alpha: 0.35,
+        duration: 0.7,
+        yoyo: true,
+        repeat: 3,
+        ease: 'sine.inOut',
+        onComplete: () => {
+          this.gsapTweens = this.gsapTweens.filter((tweenItem) => tweenItem !== glow);
+        },
+      });
+      this.gsapTweens.push(glow);
+      buttonShift = panelH * 0.02;
+    }
+
+    const buttonH = Math.min(48, panelH * 0.09);
     const buttonW = Math.min(260, panelW - 60);
     const restart = makeButton(this, t('over.restart'), () => this.restartRun(), {
       width: buttonW,
       height: buttonH,
     });
-    restart.container.setPosition(cx, cy + panelH * 0.16);
+    restart.container.setPosition(cx, cy + panelH * 0.19 + buttonShift);
     const garage = makeButton(this, t('over.garage'), () => this.goToGarage(), {
       width: buttonW,
       height: buttonH,
       tone: 'ghost',
       fontSize: 18,
     });
-    garage.container.setPosition(cx, cy + panelH * 0.28);
+    garage.container.setPosition(cx, cy + panelH * 0.3 + buttonShift);
     const menu = makeButton(this, t('over.menu'), () => this.goToMenu(), {
       width: buttonW,
       height: buttonH,
       tone: 'ghost',
       fontSize: 18,
     });
-    menu.container.setPosition(cx, cy + panelH * 0.4);
+    menu.container.setPosition(cx, cy + panelH * 0.41 + buttonShift);
     layer.add([restart.container, garage.container, menu.container]);
 
     const hint = addText(this, cx, cy + panelH * 0.475, t('over.hint'), 12, COLORS.dim).setOrigin(
@@ -1229,6 +1447,7 @@ export class GameScene extends Phaser.Scene {
 
   private handleResize(): void {
     this.backdrop.layout(this.scale.width, this.scale.height);
+    this.applyViewport();
     this.layoutHud();
     const kind = this.overlayKind;
     if (kind) {

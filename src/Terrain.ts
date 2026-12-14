@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { createNoise2D, type NoiseFunction2D } from 'simplex-noise';
+import { profileHeight, type StageDef } from './stages';
 
 export interface SurfacePoint {
   x: number;
@@ -18,72 +19,45 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Endless heightfield. The polyline drives both the visual fill and a chain of
- * thin static slabs fed to Matter, so the car can never tunnel through a seam.
+ * Endless heightfield shaped by a stage profile. The polyline drives both the
+ * visual fill and a chain of thin static slabs fed to Matter, so the car can
+ * never tunnel through a seam.
  */
 export class Terrain {
-  readonly step = 22;
-  readonly baseY = 460;
+  readonly step: number;
+  readonly baseY: number;
   readonly points: SurfacePoint[] = [];
 
+  private readonly stage: StageDef;
   private readonly noise: NoiseFunction2D;
   private readonly slabs: { body: MatterJS.BodyType; x: number }[] = [];
   private readonly seed: number;
 
-  constructor(seed: number) {
+  constructor(seed: number, stage: StageDef) {
     this.seed = seed;
-    this.noise = createNoise2D(mulberry32(Math.floor(seed)));
+    this.stage = stage;
+    this.step = stage.terrain.step;
+    this.baseY = stage.terrain.baseY;
+    this.noise = createNoise2D(mulberry32(Math.floor(seed + stage.terrain.seedOffset)));
   }
 
   get maxX(): number {
     return this.points.length === 0 ? -Infinity : this.points[this.points.length - 1].x;
   }
 
-  private profile(x: number): number {
-    const ramp = Phaser.Math.Clamp((x - 900) / 6000, 0, 1);
-    const amp = 50 + 155 * ramp;
-    const n1 = this.noise(x * 0.00115, 1.7);
-    const n2 = this.noise(x * 0.0031, 5.1);
-    const n3 = this.noise(x * 0.0085, 9.4);
-    const raw = this.baseY - amp * (n1 * 0.82 + n2 * 0.26 + n3 * 0.08);
-    const start = Phaser.Math.Clamp((x - 620) / 1000, 0, 1);
-
-    // Periodic crests give the car something to launch from.
-    const spacing = 1300;
-    const offset = ((x % spacing) + spacing) % spacing - spacing / 2;
-    const crestHeight = 20 + 18 * (0.5 + 0.5 * Math.sin(Math.floor(x / spacing) * 2.399));
-    const crest = Math.exp(-(offset * offset) / (2 * 60 * 60)) * crestHeight;
-
-    // A steeper kicker: smooth run-up followed by a lip that falls away quickly.
-    const kickerSpacing = 1900;
-    const kickerPhase = ((x - 700) % kickerSpacing + kickerSpacing) % kickerSpacing;
-    const kickerHeight =
-      78 + 32 * (0.5 + 0.5 * Math.sin(Math.floor((x - 700) / kickerSpacing) * 3.1 + 0.7));
-    const runUp = 190;
-    const lip = 95;
-    let kicker = 0;
-    if (kickerPhase > 200 && kickerPhase <= 200 + runUp) {
-      const t = (kickerPhase - 200) / runUp;
-      kicker = t * t * (3 - 2 * t) * kickerHeight;
-    } else if (kickerPhase > 200 + runUp && kickerPhase <= 200 + runUp + lip) {
-      kicker = kickerHeight * (1 - (kickerPhase - 200 - runUp) / lip);
-    }
-
-    return this.baseY + (raw - this.baseY) * start - crest * start - kicker * start;
-  }
-
   /** Extends the heightfield and its physics slabs until `untilX` is covered. */
   ensure(scene: Phaser.Scene, untilX: number): void {
     if (this.points.length === 0) {
-      this.pushPoint(scene, -1200, this.profile(-1200));
+      this.pushPoint(scene, -1200, profileHeight(this.stage, this.noise, -1200));
     }
 
     while (this.maxX < untilX) {
       const last = this.points[this.points.length - 1];
       const x = last.x + this.step;
-      const desired = this.profile(x);
-      const slopeLimit = 15.5;
-      const y = Phaser.Math.Clamp(desired, last.y - slopeLimit, last.y + slopeLimit);
+      const desired = profileHeight(this.stage, this.noise, x);
+      const rise = this.stage.terrain.slopeLimit;
+      const drop = this.stage.terrain.dropLimit;
+      const y = Phaser.Math.Clamp(desired, last.y - rise, last.y + drop);
       this.pushPoint(scene, x, y);
     }
   }
@@ -104,8 +78,8 @@ export class Terrain {
     const body = scene.matter.add.rectangle(cx, cy, length, halfThickness * 2, {
       isStatic: true,
       angle,
-      friction: 1,
-      frictionStatic: 2,
+      friction: this.stage.terrain.friction,
+      frictionStatic: Math.min(2.4, 1.6 * this.stage.terrain.friction),
       restitution: 0,
       label: 'terrain',
     });
@@ -128,6 +102,13 @@ export class Terrain {
     if (!a || !b) return last.y;
     const t = (x - a.x) / (b.x - a.x);
     return a.y + (b.y - a.y) * t;
+  }
+
+  /** Slope of the surface at x, for camera framing and landing checks. */
+  slopeAt(x: number): number {
+    const left = this.heightAt(x - 12);
+    const right = this.heightAt(x + 12);
+    return Math.atan2(right - left, 24);
   }
 
   /** Drops physics slabs and old polyline points that are safely behind the car. */

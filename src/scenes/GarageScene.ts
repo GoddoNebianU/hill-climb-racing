@@ -1,22 +1,26 @@
 import Phaser from 'phaser';
 import { Backdrop } from '../Backdrop';
 import { audio } from '../audio';
-import { onLanguageChange, t } from '../i18n';
+import { onLanguageChange, t, STAGE_NAME_KEYS, VEHICLE_DESC_KEYS, VEHICLE_NAME_KEYS } from '../i18n';
 import {
   MAX_UPGRADE_LEVEL,
   UPGRADE_KINDS,
+  VEHICLE_IDS,
   VEHICLES,
   clampLevel,
   purchaseUpgrade,
   selectVehicle,
   upgradeCost,
   upgradeEffect,
+  vehicleSpec,
   type ProgressData,
   type UpgradeKind,
   type VehicleId,
+  type VehicleRatings,
 } from '../progression';
 import { loadProgress, saveProgress } from '../save';
-import { CAR_TEX_H, CAR_TEX_W, HEAD_TEX_SIZE, TEX } from '../textures';
+import { stageById } from '../stages';
+import { HEAD_TEX_SIZE, TEX, VEHICLE_HEADROOM, VEHICLE_TEX } from '../textures';
 import {
   COLORS,
   addText,
@@ -33,15 +37,12 @@ const UPGRADE_NAMES: Record<UpgradeKind, 'garage.engine' | 'garage.wheels' | 'ga
   suspension: 'garage.suspension',
 };
 
-const VEHICLE_NAMES: Record<VehicleId, 'garage.jeep' | 'garage.truck'> = {
-  jeep: 'garage.jeep',
-  truck: 'garage.truck',
-};
-
-const VEHICLE_DESCS: Record<VehicleId, 'garage.jeepDesc' | 'garage.truckDesc'> = {
-  jeep: 'garage.jeepDesc',
-  truck: 'garage.truckDesc',
-};
+const STAT_KEYS: (keyof VehicleRatings)[] = ['power', 'grip', 'air'];
+const STAT_LABELS = {
+  power: 'garage.power',
+  grip: 'garage.grip',
+  air: 'garage.air',
+} as const;
 
 export class GarageScene extends Phaser.Scene {
   private backdrop!: Backdrop;
@@ -59,6 +60,7 @@ export class GarageScene extends Phaser.Scene {
     this.progress = loadProgress();
     this.scroll = 0;
     this.backdrop = new Backdrop(this, 0);
+    this.backdrop.applyStage(stageById(this.progress.stage).palette);
 
     this.scale.on('resize', this.handleResize, this);
     // Rebuilding inside the switch's pointer handler would destroy the
@@ -90,10 +92,11 @@ export class GarageScene extends Phaser.Scene {
 
     const w = this.scale.width;
     const h = this.scale.height;
-    const contentW = Math.min(w - 28, 640);
+    const contentW = Math.min(w - 28, 960);
     const left = (w - contentW) / 2;
     const cx = w / 2;
-    const compact = h < 760;
+    const compact = h < 780;
+    const stackedUpgrades = w < 760;
 
     // ---- Top bar -------------------------------------------------------
     const back = makeButton(this, `← ${t('garage.back')}`, () => this.scene.start('Menu'), {
@@ -124,71 +127,96 @@ export class GarageScene extends Phaser.Scene {
     langSwitch.container.setPosition(w - 56, 78);
     root.add(langSwitch.container);
 
-    // ---- Coin balance --------------------------------------------------
-    const coinPanelW = Math.min(contentW, 248);
-    const coinPanel = drawPanel(this, coinPanelW, 44, 0.7, 22);
-    coinPanel.setPosition(cx, compact ? 96 : 108);
+    // ---- Coin balance + stage entry ------------------------------------
+    const coinPanelW = Math.min(contentW, w < 560 ? 154 : 248);
+    const coinPanel = drawPanel(this, coinPanelW, 40, 0.7, 20);
+    coinPanel.setPosition(cx, 80);
     root.add(coinPanel);
 
     const coinText = addText(
       this,
       cx + 12,
-      compact ? 96 : 108,
+      80,
       t('garage.coins', { coins: this.progress.totalCoins }),
-      19,
+      18,
       COLORS.ink,
     ).setOrigin(0.5);
-    const coinIcon = this.add
-      .image(cx + 12 - coinText.width / 2 - 18, compact ? 96 : 108, TEX.coin)
-      .setDisplaySize(24, 24);
+    const coinIcon = this.add.image(cx + 12 - coinText.width / 2 - 18, 80, TEX.coin).setDisplaySize(22, 22);
     root.add([coinText, coinIcon]);
 
+    const stage = stageById(this.progress.stage);
+    const stageButton = makeButton(
+      this,
+      `${t('garage.stageLabel')} ${stage.number} · ${t(STAGE_NAME_KEYS[stage.id])}`,
+      () => this.scene.start('StageSelect', { from: 'Garage' }),
+      {
+        width: Math.min(280, contentW),
+        height: 32,
+        tone: 'ghost',
+        fontSize: 12,
+      },
+    );
+    stageButton.container.setPosition(cx, 120);
+    root.add(stageButton.container);
+
     // ---- Upgrades ------------------------------------------------------
-    const cardsTop = compact ? 140 : 148;
-    const cardH = compact ? 78 : 92;
-    const cardGap = compact ? 7 : 9;
-    const upgradesLabel = addText(this, left, cardsTop - 12, t('garage.upgrades'), 11, COLORS.accent);
+    const upgradesTop = 156;
+    const upgradesLabel = addText(this, left, upgradesTop - 12, t('garage.upgrades'), 11, COLORS.accent);
     root.add(upgradesLabel);
 
+    const upgradeGap = stackedUpgrades ? 6 : 10;
+    const upgradeCardH = stackedUpgrades ? 54 : compact ? 74 : 82;
+    const upgradeCardW = stackedUpgrades
+      ? contentW
+      : (contentW - upgradeGap * (UPGRADE_KINDS.length - 1)) / UPGRADE_KINDS.length;
     UPGRADE_KINDS.forEach((kind, index) => {
-      this.buildUpgradeCard(root, left, cardsTop + index * (cardH + cardGap), contentW, cardH, compact, kind);
+      const x = stackedUpgrades ? left : left + index * (upgradeCardW + upgradeGap);
+      const y = stackedUpgrades ? upgradesTop + index * (upgradeCardH + upgradeGap) : upgradesTop;
+      this.buildUpgradeCard(root, x, y, upgradeCardW, upgradeCardH, stackedUpgrades, kind);
     });
+    const upgradesEnd = stackedUpgrades
+      ? upgradesTop + UPGRADE_KINDS.length * (upgradeCardH + upgradeGap)
+      : upgradesTop + upgradeCardH;
 
     // ---- Vehicles ------------------------------------------------------
-    const vehiclesTop = cardsTop + UPGRADE_KINDS.length * (cardH + cardGap) + (compact ? 6 : 10);
+    const vehiclesTop = upgradesEnd + 12;
     const vehiclesLabel = addText(this, left, vehiclesTop, t('garage.vehicles'), 11, COLORS.accent);
     root.add(vehiclesLabel);
 
-    const vehicleCardTop = vehiclesTop + (compact ? 14 : 18);
-    const vehicleCardH = compact ? 112 : 142;
+    const columns = contentW >= 880 ? 3 : 2;
     const vehicleGap = 10;
-    const vehicleW = (contentW - vehicleGap) / 2;
-    const vehicleIds: VehicleId[] = ['jeep', 'truck'];
-    vehicleIds.forEach((id, index) => {
+    const rows = Math.ceil(VEHICLE_IDS.length / columns);
+    const gridTop = vehiclesTop + 16;
+    const available = h - 44 - gridTop - 72;
+    const cardH = Phaser.Math.Clamp((available - vehicleGap * (rows - 1)) / rows, 96, 170);
+    const vehicleW = (contentW - vehicleGap * (columns - 1)) / columns;
+    VEHICLE_IDS.forEach((id, index) => {
+      const col = index % columns;
+      const row = Math.floor(index / columns);
+      const itemsInRow = Math.min(columns, VEHICLE_IDS.length - row * columns);
+      const rowWidth = itemsInRow * vehicleW + (itemsInRow - 1) * vehicleGap;
+      const rowLeft = left + (contentW - rowWidth) / 2;
       this.buildVehicleCard(
         root,
-        left + index * (vehicleW + vehicleGap),
-        vehicleCardTop,
+        rowLeft + col * (vehicleW + vehicleGap),
+        gridTop + row * (cardH + vehicleGap),
         vehicleW,
-        vehicleCardH,
-        compact,
+        cardH,
         id,
       );
     });
 
     // ---- Footer --------------------------------------------------------
-    const startY = Math.max(vehicleCardTop + vehicleCardH + (compact ? 16 : 26), h - 62);
+    const startY = h - 56;
     const start = makeButton(this, t('garage.start'), () => this.startRun(), {
-      width: Math.min(320, contentW),
-      height: 54,
+      width: Math.min(340, contentW),
+      height: 50,
       fontSize: 20,
     });
     start.container.setPosition(cx, startY);
     root.add(start.container);
 
-    const hint = addText(this, cx, Math.min(h - 18, startY + 34), t('garage.hint'), 10, COLORS.dim).setOrigin(
-      0.5,
-    );
+    const hint = addText(this, cx, h - 22, t('garage.hint'), 10, COLORS.dim).setOrigin(0.5);
     root.add(hint);
   }
 
@@ -198,36 +226,44 @@ export class GarageScene extends Phaser.Scene {
     y: number,
     width: number,
     height: number,
-    compact: boolean,
+    stacked: boolean,
     kind: UpgradeKind,
   ): void {
     const level = clampLevel(this.progress.upgrades[kind]);
     const cost = upgradeCost(kind, level);
     const effect = upgradeEffect(kind, level);
+    const compact = stacked || height <= 74;
 
     const panel = drawPanel(this, width, height, 0.72, 14);
     panel.setPosition(x + width / 2, y + height / 2);
     root.add(panel);
 
-    const name = addText(this, x + 16, y + (compact ? 16 : 20), t(UPGRADE_NAMES[kind]), compact ? 15 : 17, COLORS.ink);
+    const name = addText(this, x + 14, y + (stacked ? 14 : 16), t(UPGRADE_NAMES[kind]), 15, COLORS.ink);
     root.add(name);
 
-    const desc = addText(this, x + 16, y + (compact ? 35 : 42), this.describe(kind, effect), compact ? 11 : 12, COLORS.dim);
+    const desc = addText(
+      this,
+      x + 14,
+      y + (stacked ? 34 : 40),
+      this.describe(kind, effect),
+      compact ? 10 : 11,
+      COLORS.dim,
+    );
     root.add(desc);
 
-    const pipY = y + height - (compact ? 13 : 16);
+    const pipY = stacked ? y + 47 : y + height - 15;
     for (let i = 0; i < MAX_UPGRADE_LEVEL; i++) {
       const pip = this.add.graphics();
       pip.fillStyle(i < level ? COLORS.accentHex : 0x26394f, 1);
-      pip.fillRoundedRect(x + 16 + i * 17, pipY - 3, 13, 6, 3);
+      pip.fillRoundedRect(x + 14 + i * 16, pipY - 2.5, 12, 5, 2.5);
       root.add(pip);
     }
     const levelText = addText(
       this,
-      x + 16 + MAX_UPGRADE_LEVEL * 17 + 4,
+      x + 14 + MAX_UPGRADE_LEVEL * 16 + 4,
       pipY,
       t('garage.level', { level, max: MAX_UPGRADE_LEVEL }),
-      10,
+      9,
       COLORS.dim,
     );
     root.add(levelText);
@@ -238,13 +274,13 @@ export class GarageScene extends Phaser.Scene {
       cost === null ? t('garage.max') : t('garage.buy', { cost }),
       () => this.buy(kind),
       {
-        width: 100,
-        height: compact ? 32 : 36,
-        fontSize: 13,
+        width: 96,
+        height: 34,
+        fontSize: 12,
         disabled: !affordable,
       },
     );
-    button.container.setPosition(x + width - 60, y + height / 2 - 4);
+    button.container.setPosition(x + width - (stacked ? 56 : 58), y + height / 2);
     root.add(button.container);
 
     let statusText = '';
@@ -256,11 +292,8 @@ export class GarageScene extends Phaser.Scene {
       statusText = t('garage.need', { coins: cost - this.progress.totalCoins });
       statusColor = COLORS.red;
     }
-    if (statusText) {
-      const status = addText(this, x + width - 14, y + height - (compact ? 13 : 16), statusText, 9, statusColor).setOrigin(
-        1,
-        0.5,
-      );
+    if (statusText && !stacked) {
+      const status = addText(this, x + width - 12, y + height - 14, statusText, 9, statusColor).setOrigin(1, 0.5);
       root.add(status);
     }
   }
@@ -284,7 +317,6 @@ export class GarageScene extends Phaser.Scene {
     y: number,
     width: number,
     height: number,
-    compact: boolean,
     id: VehicleId,
   ): void {
     const selected = this.progress.vehicle === id;
@@ -297,69 +329,107 @@ export class GarageScene extends Phaser.Scene {
       ring.lineStyle(2, COLORS.accentHex, 0.9);
       ring.strokeRoundedRect(x, y, width, height, 14);
       root.add(ring);
+    } else {
+      const zone = this.add
+        .zone(x, y, width, height)
+        .setOrigin(0)
+        .setInteractive({ useHandCursor: true });
+      zone.on('pointerdown', () => this.pick(id));
+      root.add(zone);
     }
 
     const cx = x + width / 2;
-    const previewScale = compact ? 0.52 : 0.62;
-    const previewY = y + (compact ? 27 : 32);
-    const def = VEHICLES[id];
+    const spec = vehicleSpec({ ...this.progress, vehicle: id });
+    const tex = VEHICLE_TEX[id];
+    const topExtent = spec.bodyH / 2 + VEHICLE_HEADROOM;
+    const bottomExtent = spec.wheelDrop + spec.wheelRadius;
+    const totalH = topExtent + bottomExtent;
+    const previewBudget = Math.max(32, height * 0.36);
+    const scale = Math.min((width - 24) / tex.w, previewBudget / totalH);
+    const top = y + 6;
+    const slack = Math.max(0, (previewBudget - totalH * scale) / 2);
+    const centerY = top + topExtent * scale + slack;
 
     const body = this.add
-      .image(cx, previewY, id === 'truck' ? TEX.truck : TEX.car)
-      .setDisplaySize(CAR_TEX_W * previewScale, CAR_TEX_H * previewScale);
+      .image(cx, centerY + tex.offsetY * scale, tex.key)
+      .setDisplaySize(tex.w * scale, tex.h * scale);
     const rear = this.add
-      .image(cx - def.axleX * previewScale, previewY + 16 * previewScale, TEX.wheel)
-      .setDisplaySize(48 * previewScale, 48 * previewScale);
+      .image(cx - spec.axleX * scale, centerY + spec.wheelDrop * scale, TEX.wheel)
+      .setDisplaySize(spec.wheelRadius * 2 * scale, spec.wheelRadius * 2 * scale);
     const front = this.add
-      .image(cx + def.axleX * previewScale, previewY + 16 * previewScale, TEX.wheel)
-      .setDisplaySize(48 * previewScale, 48 * previewScale);
+      .image(cx + spec.axleX * scale, centerY + spec.wheelDrop * scale, TEX.wheel)
+      .setDisplaySize(spec.wheelRadius * 2 * scale, spec.wheelRadius * 2 * scale);
     const head = this.add
-      .image(cx - 14 * previewScale, previewY - 27 * previewScale, TEX.head)
-      .setDisplaySize(HEAD_TEX_SIZE * previewScale, HEAD_TEX_SIZE * previewScale);
+      .image(cx + spec.headX * scale, centerY + spec.headY * scale, TEX.head)
+      .setDisplaySize(HEAD_TEX_SIZE * scale, HEAD_TEX_SIZE * scale);
     root.add([rear, front, body, head]);
     this.previewWheels.push(rear, front);
 
-    const nameY = y + (compact ? 54 : 64);
-    const name = addText(this, cx, nameY, t(VEHICLE_NAMES[id]), compact ? 14 : 16, COLORS.ink).setOrigin(0.5);
+    const nameY = y + height * 0.34 + 14;
+    const name = addText(this, cx, nameY, t(VEHICLE_NAME_KEYS[id]), 14, COLORS.ink).setOrigin(0.5);
     root.add(name);
+
+    const desc = addText(this, cx, nameY + 12, t(VEHICLE_DESC_KEYS[id]), 8, COLORS.dim).setOrigin(0.5);
+    desc.setWordWrapWidth(width - 12, true);
+    root.add(desc);
+
+    this.buildStatBars(root, x + 10, nameY + 24, width - 20, VEHICLES[id].ratings);
 
     const best = this.progress.bests[id];
     const bestText = addText(
       this,
       cx,
-      y + (compact ? 69 : 82),
+      nameY + 36,
       best > 0 ? t('garage.best', { meters: best }) : t('garage.noBest'),
-      compact ? 9 : 10,
+      8,
       COLORS.dim,
     ).setOrigin(0.5);
     root.add(bestText);
 
-    if (!compact) {
-      const desc = addText(this, cx, y + 98, t(VEHICLE_DESCS[id]), 9, COLORS.dim).setOrigin(0.5);
-      root.add(desc);
-    }
-
-    const actionY = y + height - (compact ? 15 : 20);
+    const actionY = y + height - 15;
     if (selected) {
-      const badgeW = width - 22;
-      const badgeH = compact ? 26 : 32;
+      const badgeW = width - 20;
+      const badgeH = 24;
       const badge = this.add.graphics();
       badge.fillStyle(0x123b28, 1);
       badge.fillRoundedRect(cx - badgeW / 2, actionY - badgeH / 2, badgeW, badgeH, badgeH / 2);
       badge.lineStyle(1.4, COLORS.greenHex, 0.75);
       badge.strokeRoundedRect(cx - badgeW / 2, actionY - badgeH / 2, badgeW, badgeH, badgeH / 2);
-      const badgeText = addText(this, cx, actionY, t('garage.selected'), 11, COLORS.green).setOrigin(0.5);
+      const badgeText = addText(this, cx, actionY, t('garage.selected'), 10, COLORS.green).setOrigin(0.5);
       root.add([badge, badgeText]);
     } else {
       const button = makeButton(this, t('garage.select'), () => this.pick(id), {
-        width: width - 22,
-        height: compact ? 26 : 32,
+        width: width - 20,
+        height: 24,
         tone: 'ghost',
-        fontSize: 11,
+        fontSize: 10,
       });
       button.container.setPosition(cx, actionY);
       root.add(button.container);
     }
+  }
+
+  private buildStatBars(
+    root: Phaser.GameObjects.Container,
+    x: number,
+    y: number,
+    width: number,
+    ratings: VehicleRatings,
+  ): void {
+    const groupW = width / STAT_KEYS.length;
+    STAT_KEYS.forEach((key, index) => {
+      const gx = x + index * groupW;
+      const label = addText(this, gx, y, t(STAT_LABELS[key]), 7, COLORS.dim);
+      root.add(label);
+      const start = gx + 21;
+      const value = ratings[key];
+      for (let i = 0; i < 5; i++) {
+        const pip = this.add.graphics();
+        pip.fillStyle(i < value ? COLORS.accentHex : 0x26394f, 1);
+        pip.fillRoundedRect(start + i * 6, y - 2, 5, 4, 1.5);
+        root.add(pip);
+      }
+    });
   }
 
   private buy(kind: UpgradeKind): void {

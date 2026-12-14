@@ -1,21 +1,30 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  BASE_TOP_SPEED,
+  BASE_WHEEL_RADIUS,
   ENGINE_TORQUE,
   MAX_UPGRADE_LEVEL,
   SUSPENSION_STIFFNESS_SCALE,
+  VEHICLES,
+  VEHICLE_IDS,
   WHEEL_RADIUS_SCALE,
   bankRunCoins,
   createDefaultProgress,
   createRunTally,
+  isStageUnlockedFor,
   normalizeProgress,
   purchaseUpgrade,
+  selectStage,
   selectVehicle,
+  setStageBest,
   setVehicleBest,
   tallyCoin,
   upgradeCost,
   upgradeEffect,
   vehicleSpec,
+  type VehicleSpec,
 } from '../src/progression';
+import { STAGE_IDS } from '../src/stages';
 
 describe('garage prices and levels', () => {
   test('each upgrade costs 150 / 400 / 900 and caps at level 3', () => {
@@ -59,16 +68,46 @@ describe('garage prices and levels', () => {
   });
 });
 
-describe('upgrade and vehicle multipliers reach the physics spec', () => {
-  test('stock jeep uses the original Matter parameters', () => {
+describe('vehicle roster', () => {
+  test('five vehicles with distinct shapes, wheels and mass', () => {
+    expect(VEHICLE_IDS).toHaveLength(5);
+    const shapes = new Set(VEHICLE_IDS.map((id) => `${VEHICLES[id].bodyW}x${VEHICLES[id].bodyH}`));
+    expect(shapes.size).toBe(5);
+    const wheels = new Set(VEHICLE_IDS.map((id) => VEHICLES[id].wheelRadius));
+    expect(wheels.size).toBe(5);
+    const masses = new Set(VEHICLE_IDS.map((id) => VEHICLES[id].mass));
+    expect(masses.size).toBe(5);
+  });
+
+  test('every vehicle has sane ratings and physical proportions', () => {
+    for (const id of VEHICLE_IDS) {
+      const def = VEHICLES[id];
+      expect(def.bodyW).toBeGreaterThan(def.wheelRadius * 4);
+      expect(def.wheelRadius).toBeGreaterThan(14);
+      expect(def.wheelDrop).toBeGreaterThan(def.bodyH / 2 - def.wheelRadius);
+      for (const rating of Object.values(def.ratings)) {
+        expect(rating).toBeGreaterThanOrEqual(1);
+        expect(rating).toBeLessThanOrEqual(5);
+      }
+      const spec = vehicleSpec({ ...createDefaultProgress(), vehicle: id });
+      expect(spec.id).toBe(id);
+      expect(spec.wheelRadius).toBeCloseTo(def.wheelRadius, 5);
+      expect(spec.topSpeed).toBeGreaterThan(7);
+      expect(spec.grip).toBeGreaterThan(0);
+    }
+  });
+
+  test('stock jeep matches its base dimensions and base speed', () => {
     const spec = vehicleSpec(createDefaultProgress());
     expect(spec.id).toBe('jeep');
+    expect(spec.bodyW).toBe(176);
+    expect(spec.bodyH).toBe(42);
+    expect(spec.axleX).toBe(66);
+    expect(spec.wheelRadius).toBe(BASE_WHEEL_RADIUS);
+    expect(spec.wheelDrop).toBe(28);
     expect(spec.torque).toBe(ENGINE_TORQUE[0]);
-    expect(spec.wheelRadius).toBe(24);
-    expect(spec.suspensionStiffness).toBeCloseTo(0.28, 5);
-    expect(spec.topSpeed).toBe(1);
-    expect(spec.airControl).toBe(1);
-    expect(spec.axleX).toBe(36);
+    expect(spec.suspensionStiffness).toBeCloseTo(0.3, 5);
+    expect(spec.topSpeed).toBeCloseTo(BASE_TOP_SPEED, 5);
   });
 
   test('max engine, wheel and suspension levels scale the real spec', () => {
@@ -79,36 +118,92 @@ describe('upgrade and vehicle multipliers reach the physics spec', () => {
     const spec = vehicleSpec(progress);
     expect(spec.torque).toBe(ENGINE_TORQUE[3]);
     expect(spec.torque).toBe(1.45);
-    expect(spec.wheelRadius).toBeCloseTo(24 * WHEEL_RADIUS_SCALE[3], 5);
-    expect(spec.wheelRadius).toBeCloseTo(27.6, 5);
-    expect(spec.suspensionStiffness).toBeCloseTo(0.28 * SUSPENSION_STIFFNESS_SCALE[3], 5);
+    expect(spec.wheelRadius).toBeCloseTo(BASE_WHEEL_RADIUS * WHEEL_RADIUS_SCALE[3], 5);
+    expect(spec.suspensionStiffness).toBeCloseTo(0.3 * SUSPENSION_STIFFNESS_SCALE[3], 5);
+    expect(spec.topSpeed).toBeGreaterThan(BASE_TOP_SPEED);
   });
 
-  test('truck is heavier, wider, stiffer and 8% slower than the jeep', () => {
+  test('pickup is heavier, wider, stiffer and slower than the jeep', () => {
     const jeep = vehicleSpec(createDefaultProgress());
-    const truck = vehicleSpec(selectVehicle(createDefaultProgress(), 'truck'));
+    const pickup = vehicleSpec(selectVehicle(createDefaultProgress(), 'pickup'));
 
-    expect(truck.id).toBe('truck');
-    expect(truck.chassisDensity).toBeGreaterThan(jeep.chassisDensity);
-    expect(truck.wheelDensity).toBeGreaterThan(jeep.wheelDensity);
-    expect(truck.axleX).toBeGreaterThan(jeep.axleX);
-    expect(truck.suspensionStiffness).toBeGreaterThan(jeep.suspensionStiffness);
-    expect(truck.airControl).toBeLessThan(jeep.airControl);
-    expect(truck.topSpeed).toBeCloseTo(jeep.topSpeed * 0.92, 5);
+    expect(pickup.chassisDensity).toBeGreaterThan(jeep.chassisDensity);
+    expect(pickup.wheelDensity).toBeGreaterThan(jeep.wheelDensity);
+    expect(pickup.axleX).toBeGreaterThan(jeep.axleX);
+    expect(pickup.bodyW).toBeGreaterThan(jeep.bodyW);
+    expect(pickup.suspensionStiffness).toBeGreaterThan(jeep.suspensionStiffness);
+    expect(pickup.airControl).toBeLessThan(jeep.airControl);
+    expect(pickup.topSpeed).toBeLessThan(jeep.topSpeed);
+    expect(pickup.grip).toBeGreaterThan(jeep.grip);
   });
 
-  test('engine upgrades improve both vehicles proportionally', () => {
-    const jeep = vehicleSpec({
-      ...createDefaultProgress(),
-      upgrades: { engine: 3, wheels: 0, suspension: 0 },
-    });
-    const truck = vehicleSpec({
-      ...createDefaultProgress(),
-      vehicle: 'truck',
-      upgrades: { engine: 3, wheels: 0, suspension: 0 },
-    });
-    expect(truck.torque).toBe(jeep.torque);
-    expect(truck.topSpeed).toBeCloseTo(jeep.topSpeed * 0.92, 5);
+  test('monster, buggy and rally occupy different extremes', () => {
+    const specs = Object.fromEntries(
+      VEHICLE_IDS.map((id) => [id, vehicleSpec({ ...createDefaultProgress(), vehicle: id })]),
+    ) as Record<(typeof VEHICLE_IDS)[number], VehicleSpec>;
+
+    const biggestWheel = VEHICLE_IDS.reduce((a, b) => (specs[a].wheelRadius > specs[b].wheelRadius ? a : b));
+    expect(biggestWheel).toBe('monster');
+    const fastest = VEHICLE_IDS.reduce((a, b) => (specs[a].topSpeed > specs[b].topSpeed ? a : b));
+    expect(fastest).toBe('rally');
+    const mostAir = VEHICLE_IDS.reduce((a, b) => (specs[a].airControl > specs[b].airControl ? a : b));
+    expect(mostAir).toBe('buggy');
+    const heaviest = VEHICLE_IDS.reduce((a, b) => (specs[a].chassisDensity > specs[b].chassisDensity ? a : b));
+    expect(heaviest).toBe('monster');
+  });
+
+  test('engine upgrades improve every vehicle proportionally', () => {
+    for (const id of VEHICLE_IDS) {
+      const stock = vehicleSpec({ ...createDefaultProgress(), vehicle: id });
+      const tuned = vehicleSpec({
+        ...createDefaultProgress(),
+        vehicle: id,
+        upgrades: { engine: 3, wheels: 0, suspension: 0 },
+      });
+      expect(tuned.torque).toBeGreaterThan(stock.torque);
+      expect(tuned.topSpeed).toBeGreaterThan(stock.topSpeed);
+    }
+  });
+
+  test('invalid vehicle ids fall back to the jeep', () => {
+    const progress = { ...createDefaultProgress(), vehicle: 'boat' as never };
+    expect(selectVehicle(progress, 'pickup').vehicle).toBe('pickup');
+    expect(vehicleSpec(progress).id).toBe('jeep');
+  });
+});
+
+describe('stages', () => {
+  test('defaults select the first stage and record every stage', () => {
+    const progress = createDefaultProgress();
+    expect(progress.stage).toBe('meadows');
+    expect(Object.keys(progress.stageBests).sort()).toEqual([...STAGE_IDS].sort());
+    expect(progress.stageBests.meadows).toBe(0);
+  });
+
+  test('the unlock chain starts on meadows and gates later stages on bests', () => {
+    let progress = createDefaultProgress();
+    expect(isStageUnlockedFor(progress, 'meadows')).toBe(true);
+    expect(isStageUnlockedFor(progress, 'dunes')).toBe(false);
+
+    progress = setStageBest(progress, 'meadows', 119);
+    expect(isStageUnlockedFor(progress, 'dunes')).toBe(false);
+
+    progress = setStageBest(progress, 'meadows', 120);
+    expect(isStageUnlockedFor(progress, 'dunes')).toBe(true);
+    expect(isStageUnlockedFor(progress, 'canyon')).toBe(false);
+
+    progress = setStageBest(progress, 'dunes', 220);
+    expect(isStageUnlockedFor(progress, 'canyon')).toBe(true);
+  });
+
+  test('stage bests never decrease and stage selection persists in the model', () => {
+    let progress = createDefaultProgress();
+    progress = setStageBest(progress, 'dunes', 140);
+    progress = setStageBest(progress, 'dunes', 90);
+    expect(progress.stageBests.dunes).toBe(140);
+
+    progress = selectStage(progress, 'dunes');
+    expect(progress.stage).toBe('dunes');
   });
 });
 
@@ -143,23 +238,32 @@ describe('run settlement', () => {
   test('best distance is tracked per vehicle and never decreases', () => {
     let progress = createDefaultProgress();
     progress = setVehicleBest(progress, 'jeep', 120);
-    progress = setVehicleBest(progress, 'truck', 40);
+    progress = setVehicleBest(progress, 'pickup', 40);
     progress = setVehicleBest(progress, 'jeep', 90);
-    expect(progress.bests).toEqual({ jeep: 120, truck: 40 });
+    expect(progress.bests.jeep).toBe(120);
+    expect(progress.bests.pickup).toBe(40);
+    expect(progress.bests.rally).toBe(0);
   });
 });
 
 describe('normalization', () => {
-  test('repairs corrupt levels and vehicle ids', () => {
+  test('repairs corrupt levels, vehicles and stages', () => {
     const progress = normalizeProgress({
       totalCoins: -50,
       upgrades: { engine: 9, wheels: '2', suspension: -1 },
       vehicle: 'boat',
-      bests: { jeep: 10, truck: -7 },
+      stage: 'moon',
+      bests: { jeep: 10, pickup: -7, truck: 99 },
+      stageBests: { meadows: 44, dunes: -3 },
     });
     expect(progress.totalCoins).toBe(0);
     expect(progress.upgrades).toEqual({ engine: 3, wheels: 2, suspension: 0 });
     expect(progress.vehicle).toBe('jeep');
-    expect(progress.bests).toEqual({ jeep: 10, truck: 0 });
+    expect(progress.stage).toBe('meadows');
+    expect(progress.bests.jeep).toBe(10);
+    expect(progress.bests.pickup).toBe(0);
+    expect(progress.bests.truck).toBeUndefined();
+    expect(progress.stageBests.meadows).toBe(44);
+    expect(progress.stageBests.dunes).toBe(0);
   });
 });

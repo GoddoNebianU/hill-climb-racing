@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { VEHICLE_IDS, VEHICLES, type VehicleId } from './progression';
 
 export const TEX = {
   sky: 'hcd-sky',
@@ -9,15 +10,36 @@ export const TEX = {
   coin: 'hcd-coin',
   fuel: 'hcd-fuel',
   wheel: 'hcd-wheel',
-  car: 'hcd-car',
-  truck: 'hcd-truck',
   head: 'hcd-head',
   particle: 'hcd-particle',
 } as const;
 
-export const CAR_TEX_W = 120;
-export const CAR_TEX_H = 52;
-export const WHEEL_TEX_SIZE = 48;
+export interface VehicleTexture {
+  key: string;
+  w: number;
+  h: number;
+  /** Image offset from the physics body centre (the art has a taller cabin). */
+  offsetY: number;
+}
+
+/** Extra canvas above the collision box for roll cages, cabins and drivers. */
+export const VEHICLE_HEADROOM = 26;
+
+/** One canvas per vehicle, sized to its physics body so art and collision agree. */
+export const VEHICLE_TEX: Record<VehicleId, VehicleTexture> = VEHICLE_IDS.reduce(
+  (acc, id) => {
+    acc[id] = {
+      key: `hcd-vehicle-${id}`,
+      w: VEHICLES[id].bodyW,
+      h: VEHICLES[id].bodyH + VEHICLE_HEADROOM,
+      offsetY: -VEHICLE_HEADROOM / 2,
+    };
+    return acc;
+  },
+  {} as Record<VehicleId, VehicleTexture>,
+);
+
+export const WHEEL_TEX_SIZE = 64;
 export const HEAD_TEX_SIZE = 30;
 export const COIN_TEX_SIZE = 28;
 export const FUEL_TEX_W = 34;
@@ -53,6 +75,644 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
   ctx.arcTo(x, y + h, x, y, radius);
   ctx.arcTo(x, y, x + w, y, radius);
   ctx.closePath();
+}
+
+function paintTub(ctx: Ctx, x: number, y: number, w: number, h: number, r: number, colors: [string, string, string], stroke: string): void {
+  roundRect(ctx, x, y, w, h, r);
+  const paint = ctx.createLinearGradient(0, y, 0, y + h);
+  paint.addColorStop(0, colors[0]);
+  paint.addColorStop(0.45, colors[1]);
+  paint.addColorStop(1, colors[2]);
+  ctx.fillStyle = paint;
+  ctx.fill();
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = stroke;
+  ctx.stroke();
+}
+
+function drawWheel(ctx: Ctx): void {
+  const c = WHEEL_TEX_SIZE / 2;
+
+  ctx.beginPath();
+  ctx.arc(c, c, 30, 0, Math.PI * 2);
+  const tire = ctx.createRadialGradient(c - 8, c - 10, 5, c, c, 30);
+  tire.addColorStop(0, '#353b49');
+  tire.addColorStop(1, '#14171f');
+  ctx.fillStyle = tire;
+  ctx.fill();
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = '#0b0e14';
+  ctx.stroke();
+
+  // Chunky off-road tread.
+  ctx.strokeStyle = '#454d5e';
+  ctx.lineWidth = 2.6;
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(c, c, 26, a - 0.08, a + 0.08);
+    ctx.stroke();
+  }
+
+  ctx.beginPath();
+  ctx.arc(c, c, 15.5, 0, Math.PI * 2);
+  const rim = ctx.createLinearGradient(c - 10, c - 12, c + 10, c + 12);
+  rim.addColorStop(0, '#e8eff8');
+  rim.addColorStop(1, '#8f9db2');
+  ctx.fillStyle = rim;
+  ctx.fill();
+  ctx.strokeStyle = '#65748c';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.strokeStyle = '#77869d';
+  ctx.lineWidth = 2.2;
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(c + Math.cos(a) * 5, c + Math.sin(a) * 5);
+    ctx.lineTo(c + Math.cos(a) * 13, c + Math.sin(a) * 13);
+    ctx.stroke();
+  }
+
+  ctx.beginPath();
+  ctx.arc(c, c, 4.4, 0, Math.PI * 2);
+  ctx.fillStyle = '#556378';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(c, c, 27.5, Math.PI * 1.06, Math.PI * 1.42);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+}
+
+/* ------------------------------------------------------------------ */
+/* Vehicles                                                            */
+/* ------------------------------------------------------------------ */
+
+/** Classic open-top CJ: low tub, roll cage, spare wheel at the tail. */
+function drawJeep(ctx: Ctx, w: number, h: number): void {
+  const bottom = h - 6;
+
+  ctx.fillStyle = '#6b7280';
+  roundRect(ctx, 0, bottom - 6, 10, 4.5, 2);
+  ctx.fill();
+  ctx.fillStyle = '#20242c';
+  roundRect(ctx, 0, bottom - 6.5, 4, 5.5, 2);
+  ctx.fill();
+
+  // Underbody rail.
+  roundRect(ctx, 8, bottom - 16, w - 16, 14, 6);
+  ctx.fillStyle = '#241a26';
+  ctx.fill();
+
+  // Tall tub + hood: the solid body fills most of the collision box.
+  paintTub(ctx, 8, bottom - 32, w - 16, 22, 7, ['#ff8b6a', '#f04c3e', '#bf2a26'], '#681414');
+  ctx.fillStyle = '#d8362f';
+  ctx.beginPath();
+  ctx.moveTo(w - 58, bottom - 31);
+  ctx.lineTo(w - 6, bottom - 25);
+  ctx.lineTo(w - 6, bottom - 14);
+  ctx.lineTo(w - 58, bottom - 13);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#681414';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // Bonnet vents + racing stripe.
+  ctx.fillStyle = 'rgba(255, 246, 226, 0.92)';
+  roundRect(ctx, 18, bottom - 28, w - 32, 3.4, 1.7);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 211, 90, 0.9)';
+  roundRect(ctx, 18, bottom - 24, w - 32, 1.4, 0.7);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(120, 24, 20, 0.55)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo(w - 50 + i * 9, bottom - 30);
+    ctx.lineTo(w - 48 + i * 9, bottom - 25);
+    ctx.stroke();
+  }
+
+  // Spare wheel on the tailgate.
+  ctx.beginPath();
+  ctx.arc(15, bottom - 22, 8, 0, Math.PI * 2);
+  ctx.fillStyle = '#1a1d24';
+  ctx.fill();
+  ctx.strokeStyle = '#4a5265';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Cockpit, seat, driver torso.
+  ctx.fillStyle = '#1d2430';
+  roundRect(ctx, 33, bottom - 41, 12, 18, 3);
+  ctx.fill();
+  roundRect(ctx, 47, bottom - 48, 16, 24, 5);
+  const suit = ctx.createLinearGradient(47, bottom - 48, 63, bottom - 24);
+  suit.addColorStop(0, '#4d6f9d');
+  suit.addColorStop(1, '#2c4568');
+  ctx.fillStyle = suit;
+  ctx.fill();
+
+  // Roll cage and windscreen frame.
+  ctx.strokeStyle = '#2c2131';
+  ctx.lineWidth = 4.2;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(29, bottom - 32);
+  ctx.lineTo(30, bottom - 45);
+  ctx.lineTo(46, bottom - 53);
+  ctx.lineTo(64, bottom - 53);
+  ctx.lineTo(70, bottom - 45);
+  ctx.lineTo(70, bottom - 32);
+  ctx.stroke();
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(70, bottom - 43);
+  ctx.lineTo(76, bottom - 33);
+  ctx.stroke();
+
+  // Steering arm.
+  ctx.strokeStyle = '#3c5a82';
+  ctx.lineWidth = 3.6;
+  ctx.beginPath();
+  ctx.moveTo(58, bottom - 36);
+  ctx.lineTo(73, bottom - 28);
+  ctx.stroke();
+
+  // Front strut + bumper + headlight.
+  ctx.strokeStyle = '#3a2b33';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(w - 20, bottom - 26);
+  ctx.lineTo(w - 16, bottom - 15);
+  ctx.stroke();
+  ctx.fillStyle = '#2b2833';
+  roundRect(ctx, w - 6, bottom - 18, 6, 8, 2.5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(w - 12, bottom - 20, 3.4, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffe6a3';
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(18, bottom - 30);
+  ctx.lineTo(w - 18, bottom - 30);
+  ctx.stroke();
+}
+
+/** Long pickup: bed, cab, hood, cargo crate. */
+function drawPickup(ctx: Ctx, w: number, h: number): void {
+  const bottom = h - 6;
+
+  ctx.fillStyle = '#20242c';
+  roundRect(ctx, 0, bottom - 7, 5, 6, 2);
+  ctx.fill();
+  ctx.fillStyle = '#6b7280';
+  roundRect(ctx, 0, bottom - 7.5, 11, 5, 2);
+
+  // Chassis rail.
+  roundRect(ctx, 7, bottom - 13, w - 14, 12, 5);
+  ctx.fillStyle = '#1b2230';
+  ctx.fill();
+
+  // Bed.
+  paintTub(ctx, 8, bottom - 24, 74, 15, 4, ['#4b9be0', '#2f78b6', '#1f5688'], '#12324f');
+  // Cargo crate.
+  roundRect(ctx, 16, bottom - 35, 18, 12, 2);
+  ctx.fillStyle = '#b98a54';
+  ctx.fill();
+  ctx.strokeStyle = '#6e4b28';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.strokeStyle = '#8a6236';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(16, bottom - 29.5);
+  ctx.lineTo(34, bottom - 29.5);
+  ctx.stroke();
+
+  // Cab.
+  ctx.beginPath();
+  ctx.moveTo(80, bottom - 12);
+  ctx.lineTo(80, bottom - 31);
+  ctx.quadraticCurveTo(82, bottom - 41, 92, bottom - 42);
+  ctx.lineTo(112, bottom - 42);
+  ctx.lineTo(121, bottom - 25);
+  ctx.lineTo(121, bottom - 12);
+  ctx.closePath();
+  const cab = ctx.createLinearGradient(0, bottom - 42, 0, bottom - 12);
+  cab.addColorStop(0, '#4b9be0');
+  cab.addColorStop(1, '#2a6aa8');
+  ctx.fillStyle = cab;
+  ctx.fill();
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = '#12324f';
+  ctx.stroke();
+
+  // Hood.
+  paintTub(ctx, 119, bottom - 24, w - 129, 14, 4, ['#3f8fcf', '#2a6aa8', '#1f5688'], '#12324f');
+
+  // Windscreen, side window, door.
+  ctx.fillStyle = '#17334d';
+  ctx.beginPath();
+  ctx.moveTo(106, bottom - 38);
+  ctx.lineTo(114, bottom - 38);
+  ctx.lineTo(119, bottom - 27);
+  ctx.lineTo(106, bottom - 27);
+  ctx.closePath();
+  ctx.fill();
+  roundRect(ctx, 84, bottom - 37, 18, 9, 2);
+  ctx.fillStyle = '#17334d';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(10, 28, 45, 0.7)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(84, bottom - 25);
+  ctx.lineTo(84, bottom - 12);
+  ctx.stroke();
+  ctx.fillStyle = '#cfe6ff';
+  roundRect(ctx, 89, bottom - 19, 8, 2.4, 1.2);
+  ctx.fill();
+
+  // Driver seen through the side window.
+  ctx.fillStyle = '#1d2430';
+  roundRect(ctx, 80, bottom - 38, 6, 22, 2);
+  ctx.fill();
+  roundRect(ctx, 87, bottom - 35, 12, 20, 4);
+  const driver = ctx.createLinearGradient(87, bottom - 35, 99, bottom - 15);
+  driver.addColorStop(0, '#5879a8');
+  driver.addColorStop(1, '#2f4a70');
+  ctx.fillStyle = driver;
+  ctx.fill();
+
+  // Front bumper and headlight.
+  ctx.fillStyle = '#2b2833';
+  roundRect(ctx, w - 7, bottom - 14, 7, 10, 3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(w - 13, bottom - 18, 3.6, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffe6a3';
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(11, bottom - 22);
+  ctx.lineTo(74, bottom - 22);
+  ctx.moveTo(122, bottom - 22);
+  ctx.lineTo(w - 12, bottom - 22);
+  ctx.stroke();
+}
+
+/** Dune buggy: exposed tube frame, engine at the tail, tiny seat. */
+function drawBuggy(ctx: Ctx, w: number, h: number): void {
+  const bottom = h - 6;
+
+  // Skid plate.
+  roundRect(ctx, 10, bottom - 10, w - 20, 7, 3.5);
+  ctx.fillStyle = '#2b2433';
+  ctx.fill();
+
+  // Rear engine block.
+  roundRect(ctx, 8, bottom - 25, 26, 18, 4);
+  const engine = ctx.createLinearGradient(8, bottom - 25, 34, bottom - 7);
+  engine.addColorStop(0, '#c96a2a');
+  engine.addColorStop(1, '#8a3f16');
+  ctx.fillStyle = engine;
+  ctx.fill();
+  ctx.strokeStyle = '#5a2a0e';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.strokeStyle = '#e59a4a';
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo(11 + i * 5, bottom - 23);
+    ctx.lineTo(11 + i * 5, bottom - 10);
+    ctx.stroke();
+  }
+
+  // Tube frame.
+  ctx.strokeStyle = '#f2a03c';
+  ctx.lineWidth = 4;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(34, bottom - 10);
+  ctx.lineTo(36, bottom - 30);
+  ctx.lineTo(52, bottom - 40);
+  ctx.lineTo(78, bottom - 40);
+  ctx.lineTo(92, bottom - 28);
+  ctx.lineTo(w - 18, bottom - 16);
+  ctx.stroke();
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(50, bottom - 38);
+  ctx.lineTo(54, bottom - 18);
+  ctx.moveTo(80, bottom - 38);
+  ctx.lineTo(88, bottom - 16);
+  ctx.stroke();
+
+  // Nose panel.
+  ctx.beginPath();
+  ctx.moveTo(w - 38, bottom - 24);
+  ctx.lineTo(w - 8, bottom - 18);
+  ctx.lineTo(w - 8, bottom - 11);
+  ctx.lineTo(w - 42, bottom - 14);
+  ctx.closePath();
+  const nose = ctx.createLinearGradient(w - 42, bottom - 24, w - 8, bottom - 11);
+  nose.addColorStop(0, '#ffb347');
+  nose.addColorStop(1, '#e07a1f');
+  ctx.fillStyle = nose;
+  ctx.fill();
+  ctx.strokeStyle = '#8a460e';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Seat + driver.
+  ctx.fillStyle = '#1d2430';
+  roundRect(ctx, 52, bottom - 30, 12, 13, 3);
+  ctx.fill();
+  roundRect(ctx, 61, bottom - 37, 14, 19, 3);
+  const suit = ctx.createLinearGradient(61, bottom - 37, 75, bottom - 18);
+  suit.addColorStop(0, '#5f7fb0');
+  suit.addColorStop(1, '#34507a');
+  ctx.fillStyle = suit;
+  ctx.fill();
+
+  // Steering wheel.
+  ctx.strokeStyle = '#20242c';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(82, bottom - 26, 5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(82, bottom - 31);
+  ctx.lineTo(82, bottom - 35);
+  ctx.stroke();
+
+  // Number plate + headlight.
+  ctx.fillStyle = 'rgba(255, 248, 235, 0.92)';
+  roundRect(ctx, 18, bottom - 20, 8, 6, 1.5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(w - 16, bottom - 16, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffe6a3';
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(54, bottom - 39);
+  ctx.lineTo(77, bottom - 39);
+  ctx.stroke();
+}
+
+/** Rock crawler: tall boxy cab, oversized wheels, heavy fenders. */
+function drawMonster(ctx: Ctx, w: number, h: number): void {
+  const bottom = h - 6;
+
+  // Frame rails.
+  roundRect(ctx, 10, bottom - 16, w - 20, 12, 4);
+  ctx.fillStyle = '#1d2a22';
+  ctx.fill();
+
+  // Body tub, sitting high above the axles.
+  paintTub(ctx, 12, bottom - 40, w - 24, 26, 7, ['#7fce8f', '#3f9b5c', '#256b3d'], '#123c22');
+
+  // Fender bulges over the axles.
+  for (const cx of [w / 2 - 64, w / 2 + 64]) {
+    ctx.beginPath();
+    ctx.arc(cx, bottom - 14, 22, Math.PI * 1.02, Math.PI * 1.98);
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#2e7c46';
+    ctx.stroke();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#8fdc9f';
+    ctx.stroke();
+  }
+
+  // Windows.
+  ctx.fillStyle = '#17334d';
+  roundRect(ctx, 34, bottom - 37, 26, 12, 3);
+  ctx.fill();
+  roundRect(ctx, 68, bottom - 37, 20, 12, 3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(180, 224, 255, 0.28)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(38, bottom - 33);
+  ctx.lineTo(56, bottom - 33);
+  ctx.moveTo(72, bottom - 33);
+  ctx.lineTo(84, bottom - 33);
+  ctx.stroke();
+
+  // Driver in the cab.
+  ctx.fillStyle = '#1d2430';
+  roundRect(ctx, 40, bottom - 40, 7, 24, 2);
+  ctx.fill();
+  roundRect(ctx, 47, bottom - 37, 14, 22, 4);
+  const monsterDriver = ctx.createLinearGradient(47, bottom - 37, 61, bottom - 15);
+  monsterDriver.addColorStop(0, '#6f8f6f');
+  monsterDriver.addColorStop(1, '#334d38');
+  ctx.fillStyle = monsterDriver;
+  ctx.fill();
+
+  // Door line + handle.
+  ctx.strokeStyle = 'rgba(10, 40, 22, 0.65)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(62, bottom - 26);
+  ctx.lineTo(62, bottom - 15);
+  ctx.stroke();
+  ctx.fillStyle = '#d8ffe2';
+  roundRect(ctx, 66, bottom - 22, 8, 2.4, 1.2);
+  ctx.fill();
+
+  // Hood scoop + grille + headlights.
+  ctx.fillStyle = '#2b2833';
+  roundRect(ctx, w - 58, bottom - 40, 26, 7, 3);
+  ctx.fill();
+  ctx.fillStyle = '#1a1d24';
+  roundRect(ctx, w - 20, bottom - 26, 10, 12, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#9fb0c9';
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo(w - 18 + i * 2.4, bottom - 24);
+    ctx.lineTo(w - 18 + i * 2.4, bottom - 16);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(w - 26, bottom - 22, 3.4, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffe6a3';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(w - 34, bottom - 22, 3.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Roll bar.
+  ctx.strokeStyle = '#1c2b20';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(30, bottom - 38);
+  ctx.lineTo(30, bottom - 46);
+  ctx.lineTo(108, bottom - 46);
+  ctx.lineTo(108, bottom - 38);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(16, bottom - 36);
+  ctx.lineTo(w - 16, bottom - 36);
+  ctx.stroke();
+}
+
+/** Low rally coupe: wedge nose, spoiler, stripes. */
+function drawRally(ctx: Ctx, w: number, h: number): void {
+  const bottom = h - 6;
+
+  // Splitter + underbody.
+  roundRect(ctx, 8, bottom - 9, w - 16, 8, 4);
+  ctx.fillStyle = '#1b2230';
+  ctx.fill();
+
+  // Cabin wedge.
+  ctx.beginPath();
+  ctx.moveTo(16, bottom - 9);
+  ctx.lineTo(20, bottom - 25);
+  ctx.quadraticCurveTo(24, bottom - 33, 38, bottom - 34);
+  ctx.lineTo(86, bottom - 34);
+  ctx.lineTo(104, bottom - 22);
+  ctx.lineTo(w - 8, bottom - 18);
+  ctx.lineTo(w - 6, bottom - 9);
+  ctx.closePath();
+  const paint = ctx.createLinearGradient(0, bottom - 34, 0, bottom - 9);
+  paint.addColorStop(0, '#f6fbff');
+  paint.addColorStop(0.5, '#dfeaf4');
+  paint.addColorStop(1, '#b9cbdd');
+  ctx.fillStyle = paint;
+  ctx.fill();
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = '#5e7288';
+  ctx.stroke();
+
+  // Teal racing stripe.
+  ctx.fillStyle = '#1fa3a3';
+  roundRect(ctx, 24, bottom - 20, w - 42, 4, 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(31, 163, 163, 0.5)';
+  roundRect(ctx, 24, bottom - 15, w - 42, 2, 1);
+  ctx.fill();
+
+  // Windows.
+  ctx.fillStyle = '#1b2f42';
+  ctx.beginPath();
+  ctx.moveTo(44, bottom - 31);
+  ctx.lineTo(66, bottom - 31);
+  ctx.lineTo(72, bottom - 22);
+  ctx.lineTo(44, bottom - 22);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(190, 230, 255, 0.3)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(48, bottom - 27);
+  ctx.lineTo(64, bottom - 27);
+  ctx.stroke();
+
+  // Driver in the cabin.
+  ctx.fillStyle = '#1d2430';
+  roundRect(ctx, 50, bottom - 33, 6, 20, 2);
+  ctx.fill();
+  roundRect(ctx, 55, bottom - 31, 12, 18, 4);
+  const rallyDriver = ctx.createLinearGradient(55, bottom - 31, 67, bottom - 13);
+  rallyDriver.addColorStop(0, '#e2eef8');
+  rallyDriver.addColorStop(1, '#9fb4c8');
+  ctx.fillStyle = rallyDriver;
+  ctx.fill();
+
+  // Door + handle.
+  ctx.strokeStyle = 'rgba(94, 114, 136, 0.7)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(88, bottom - 22);
+  ctx.lineTo(90, bottom - 11);
+  ctx.stroke();
+  ctx.fillStyle = '#5e7288';
+  roundRect(ctx, 92, bottom - 18, 7, 2.2, 1.1);
+  ctx.fill();
+
+  // Rear spoiler.
+  ctx.strokeStyle = '#24313f';
+  ctx.lineWidth = 3.4;
+  ctx.beginPath();
+  ctx.moveTo(16, bottom - 24);
+  ctx.lineTo(10, bottom - 30);
+  ctx.lineTo(4, bottom - 30);
+  ctx.stroke();
+  ctx.fillStyle = '#24313f';
+  roundRect(ctx, 0, bottom - 32, 12, 3.5, 1.5);
+  ctx.fill();
+
+  // Headlight + tail light.
+  ctx.beginPath();
+  ctx.arc(w - 12, bottom - 15, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffe6a3';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(20, bottom - 15, 2.4, 0, Math.PI * 2);
+  ctx.fillStyle = '#ff6a5a';
+  ctx.fill();
+
+  // Roof scoop.
+  ctx.fillStyle = '#dfeaf4';
+  roundRect(ctx, 50, bottom - 38, 14, 4, 2);
+  ctx.fill();
+  ctx.strokeStyle = '#5e7288';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(24, bottom - 24);
+  ctx.lineTo(44, bottom - 24);
+  ctx.stroke();
+}
+
+const VEHICLE_PAINTERS: Record<VehicleId, (ctx: Ctx, w: number, h: number) => void> = {
+  jeep: drawJeep,
+  pickup: drawPickup,
+  buggy: drawBuggy,
+  monster: drawMonster,
+  rally: drawRally,
+};
+
+/**
+ * Punches wheel wells through the body canvas. The wheels render behind the
+ * body, so the cutouts reveal the tyres and make them read as attached.
+ */
+function cutWheelArches(ctx: Ctx, id: VehicleId, w: number, h: number): void {
+  const def = VEHICLES[id];
+  const axleY = h - def.bodyH / 2 + def.wheelDrop;
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  for (const dir of [-1, 1]) {
+    const axleX = w / 2 + dir * def.axleX;
+    ctx.beginPath();
+    ctx.arc(axleX, axleY, def.wheelRadius * 0.96, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 /* ------------------------------------------------------------------ */
@@ -206,7 +866,6 @@ function drawFuel(ctx: Ctx): void {
   ctx.shadowColor = 'rgba(255, 132, 66, 0.55)';
   ctx.shadowBlur = 8;
 
-  // Body
   roundRect(ctx, 3, 8, w - 6, h - 11, 5);
   const gradient = ctx.createLinearGradient(0, 8, 0, h);
   gradient.addColorStop(0, '#ff9450');
@@ -219,7 +878,6 @@ function drawFuel(ctx: Ctx): void {
   ctx.stroke();
   ctx.restore();
 
-  // Handle + cap
   ctx.strokeStyle = '#7e2718';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -233,7 +891,6 @@ function drawFuel(ctx: Ctx): void {
   roundRect(ctx, 19, 1.5, 7, 5, 1.5);
   ctx.fill();
 
-  // White label
   ctx.fillStyle = 'rgba(255, 248, 235, 0.94)';
   roundRect(ctx, 7, 19, w - 14, 13, 2.5);
   ctx.fill();
@@ -249,294 +906,6 @@ function drawFuel(ctx: Ctx): void {
   ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
   roundRect(ctx, 6, 10.5, 4, h - 18, 2);
   ctx.fill();
-}
-
-/* ------------------------------------------------------------------ */
-/* Car                                                                 */
-/* ------------------------------------------------------------------ */
-
-function drawWheel(ctx: Ctx): void {
-  const c = WHEEL_TEX_SIZE / 2;
-
-  ctx.beginPath();
-  ctx.arc(c, c, 23, 0, Math.PI * 2);
-  const tire = ctx.createRadialGradient(c - 6, c - 8, 4, c, c, 23);
-  tire.addColorStop(0, '#3a4050');
-  tire.addColorStop(1, '#171b24');
-  ctx.fillStyle = tire;
-  ctx.fill();
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = '#0c1017';
-  ctx.stroke();
-
-  // Tread blocks
-  ctx.strokeStyle = '#4a5265';
-  ctx.lineWidth = 2.4;
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.arc(c, c, 19.6, a - 0.09, a + 0.09);
-    ctx.stroke();
-  }
-
-  // Rim
-  ctx.beginPath();
-  ctx.arc(c, c, 11.5, 0, Math.PI * 2);
-  const rim = ctx.createLinearGradient(c - 8, c - 10, c + 8, c + 10);
-  rim.addColorStop(0, '#eef4fb');
-  rim.addColorStop(1, '#9aa9bf');
-  ctx.fillStyle = rim;
-  ctx.fill();
-  ctx.strokeStyle = '#6b7b93';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  ctx.strokeStyle = '#7b8aa1';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(c + Math.cos(a) * 4, c + Math.sin(a) * 4);
-    ctx.lineTo(c + Math.cos(a) * 10, c + Math.sin(a) * 10);
-    ctx.stroke();
-  }
-
-  ctx.beginPath();
-  ctx.arc(c, c, 3.6, 0, Math.PI * 2);
-  ctx.fillStyle = '#5a6a80';
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(c, c, 20.5, Math.PI * 1.05, Math.PI * 1.45);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-}
-
-function drawCar(ctx: Ctx): void {
-  // Chassis centre sits at the centre of this texture.
-  const bodyTop = 20;
-
-  // Rear exhaust
-  ctx.fillStyle = '#6b7280';
-  roundRect(ctx, 1, 27, 10, 4.5, 2);
-  ctx.fill();
-  ctx.fillStyle = '#20242c';
-  roundRect(ctx, 0, 26.5, 4, 5.5, 2);
-  ctx.fill();
-
-  // Underbody
-  roundRect(ctx, 7, 23, 104, 15, 7);
-  ctx.fillStyle = '#241a26';
-  ctx.fill();
-
-  // Main tub
-  roundRect(ctx, 8, bodyTop, 102, 15, 7);
-  const paint = ctx.createLinearGradient(0, bodyTop, 0, bodyTop + 15);
-  paint.addColorStop(0, '#ff7b5c');
-  paint.addColorStop(0.45, '#f34a3d');
-  paint.addColorStop(1, '#c22a26');
-  ctx.fillStyle = paint;
-  ctx.fill();
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = '#671414';
-  ctx.stroke();
-
-  // Nose + bumper
-  ctx.beginPath();
-  ctx.moveTo(92, bodyTop + 1);
-  ctx.lineTo(114, bodyTop + 6);
-  ctx.lineTo(114, bodyTop + 15);
-  ctx.lineTo(92, bodyTop + 17);
-  ctx.closePath();
-  ctx.fillStyle = '#d8362f';
-  ctx.fill();
-  ctx.strokeStyle = '#671414';
-  ctx.stroke();
-
-  ctx.fillStyle = '#2b2833';
-  roundRect(ctx, 111, 26, 8, 9, 3);
-  ctx.fill();
-
-  // Racing stripe
-  ctx.fillStyle = 'rgba(255, 246, 226, 0.92)';
-  roundRect(ctx, 16, 25.5, 88, 4, 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255, 211, 90, 0.9)';
-  roundRect(ctx, 16, 30, 88, 1.6, 0.8);
-  ctx.fill();
-
-  // Headlight
-  ctx.beginPath();
-  ctx.arc(106, 29, 3.6, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffe6a3';
-  ctx.fill();
-  ctx.lineWidth = 1.2;
-  ctx.strokeStyle = '#8a5a16';
-  ctx.stroke();
-
-  // Roll cage
-  ctx.strokeStyle = '#2c2131';
-  ctx.lineWidth = 4.5;
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(27, 22);
-  ctx.lineTo(28, 13);
-  ctx.lineTo(40, 5);
-  ctx.lineTo(56, 5);
-  ctx.lineTo(62, 13);
-  ctx.lineTo(62, 22);
-  ctx.stroke();
-
-  // Seat + driver torso
-  ctx.fillStyle = '#1d2430';
-  roundRect(ctx, 34, 12, 10, 12, 3);
-  ctx.fill();
-
-  roundRect(ctx, 45, 3, 15, 23, 5);
-  const suit = ctx.createLinearGradient(45, 3, 60, 26);
-  suit.addColorStop(0, '#4d6f9d');
-  suit.addColorStop(1, '#2c4568');
-  ctx.fillStyle = suit;
-  ctx.fill();
-
-  // Arm reaching for the wheel
-  ctx.strokeStyle = '#3c5a82';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(54, 14);
-  ctx.lineTo(68, 20);
-  ctx.stroke();
-
-  // Front strut
-  ctx.strokeStyle = '#3a2b33';
-  ctx.lineWidth = 3.4;
-  ctx.beginPath();
-  ctx.moveTo(88, 23);
-  ctx.lineTo(92, 34);
-  ctx.stroke();
-
-  // Top highlight
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(16, 21);
-  ctx.lineTo(88, 21);
-  ctx.stroke();
-}
-
-function drawTruck(ctx: Ctx): void {
-  // Pickup body: low bed on the left, cab over the driver, long hood right.
-  ctx.fillStyle = '#6b7280';
-  roundRect(ctx, 1, 27, 10, 4.5, 2);
-  ctx.fill();
-  ctx.fillStyle = '#20242c';
-  roundRect(ctx, 0, 26.5, 4, 5.5, 2);
-  ctx.fill();
-
-  // Chassis rail
-  roundRect(ctx, 7, 24, 106, 13, 5);
-  ctx.fillStyle = '#1b2230';
-  ctx.fill();
-
-  // Bed
-  roundRect(ctx, 8, 22, 40, 15, 4);
-  const bed = ctx.createLinearGradient(0, 22, 0, 37);
-  bed.addColorStop(0, '#3f8fcf');
-  bed.addColorStop(1, '#255f95');
-  ctx.fillStyle = bed;
-  ctx.fill();
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = '#12324f';
-  ctx.stroke();
-
-  // Cargo crate in the bed
-  roundRect(ctx, 15, 12, 16, 11, 2);
-  ctx.fillStyle = '#b98a54';
-  ctx.fill();
-  ctx.strokeStyle = '#6e4b28';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-  ctx.strokeStyle = '#8a6236';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(15, 17.5);
-  ctx.lineTo(31, 17.5);
-  ctx.stroke();
-
-  // Cab
-  ctx.beginPath();
-  ctx.moveTo(42, 37);
-  ctx.lineTo(42, 18);
-  ctx.quadraticCurveTo(43, 9, 52, 8);
-  ctx.lineTo(67, 8);
-  ctx.lineTo(76, 21);
-  ctx.lineTo(76, 37);
-  ctx.closePath();
-  const cab = ctx.createLinearGradient(0, 8, 0, 37);
-  cab.addColorStop(0, '#4b9be0');
-  cab.addColorStop(1, '#2a6aa8');
-  ctx.fillStyle = cab;
-  ctx.fill();
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = '#12324f';
-  ctx.stroke();
-
-  // Hood
-  roundRect(ctx, 74, 21, 39, 15, 4);
-  const hood = ctx.createLinearGradient(0, 21, 0, 36);
-  hood.addColorStop(0, '#3f8fcf');
-  hood.addColorStop(1, '#235b91');
-  ctx.fillStyle = hood;
-  ctx.fill();
-  ctx.strokeStyle = '#12324f';
-  ctx.stroke();
-
-  // Windshield + side window
-  ctx.fillStyle = '#17334d';
-  ctx.beginPath();
-  ctx.moveTo(63, 11);
-  ctx.lineTo(71, 11);
-  ctx.lineTo(75, 20);
-  ctx.lineTo(63, 20);
-  ctx.closePath();
-  ctx.fill();
-  roundRect(ctx, 47, 12, 13, 8, 2);
-  ctx.fillStyle = '#17334d';
-  ctx.fill();
-
-  // Door line + handle
-  ctx.strokeStyle = 'rgba(10, 28, 45, 0.7)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(46, 22);
-  ctx.lineTo(46, 35);
-  ctx.stroke();
-  ctx.fillStyle = '#cfe6ff';
-  roundRect(ctx, 51, 26, 7, 2.5, 1.2);
-  ctx.fill();
-
-  // Front bumper, headlight
-  ctx.fillStyle = '#2b2833';
-  roundRect(ctx, 111, 25, 8, 10, 3);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(106, 29, 3.6, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffe6a3';
-  ctx.fill();
-  ctx.lineWidth = 1.2;
-  ctx.strokeStyle = '#8a5a16';
-  ctx.stroke();
-
-  // Bed rail highlight
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(10, 23);
-  ctx.lineTo(47, 23);
-  ctx.moveTo(76, 22);
-  ctx.lineTo(111, 22);
-  ctx.stroke();
 }
 
 function drawHead(ctx: Ctx): void {
@@ -559,10 +928,10 @@ function drawHead(ctx: Ctx): void {
   ctx.arc(c, c, 12.5, 0, Math.PI * 2);
   ctx.clip();
   ctx.fillStyle = '#1c2633';
-  roundRect(ctx, c - 3, c - 6.5, 15, 10, 4);
+  roundRect(ctx, c - 1, c - 5, 11, 8, 3);
   ctx.fill();
   ctx.fillStyle = 'rgba(180, 224, 255, 0.3)';
-  roundRect(ctx, c + 1, c - 4.5, 7, 2, 1);
+  roundRect(ctx, c + 2, c - 3.5, 5, 2, 1);
   ctx.fill();
   ctx.restore();
 
@@ -616,8 +985,14 @@ export function createTextures(scene: Phaser.Scene): void {
   makeTexture(scene, TEX.coin, COIN_TEX_SIZE, COIN_TEX_SIZE, drawCoin);
   makeTexture(scene, TEX.fuel, FUEL_TEX_W, FUEL_TEX_H, drawFuel);
   makeTexture(scene, TEX.wheel, WHEEL_TEX_SIZE, WHEEL_TEX_SIZE, drawWheel);
-  makeTexture(scene, TEX.car, CAR_TEX_W, CAR_TEX_H, drawCar);
-  makeTexture(scene, TEX.truck, CAR_TEX_W, CAR_TEX_H, drawTruck);
   makeTexture(scene, TEX.head, HEAD_TEX_SIZE, HEAD_TEX_SIZE, drawHead);
   makeTexture(scene, TEX.particle, 32, 32, drawParticle, 1);
+
+  for (const id of VEHICLE_IDS) {
+    const tex = VEHICLE_TEX[id];
+    makeTexture(scene, tex.key, tex.w, tex.h, (ctx) => {
+      VEHICLE_PAINTERS[id](ctx, tex.w, tex.h);
+      cutWheelArches(ctx, id, tex.w, tex.h);
+    });
+  }
 }
