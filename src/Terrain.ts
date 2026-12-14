@@ -1,5 +1,6 @@
-import Phaser from 'phaser';
+import type * as Phaser from 'phaser';
 import { createNoise2D, type NoiseFunction2D } from 'simplex-noise';
+import { clamp } from './math';
 import { profileHeight, type StageTerrain, type TerrainTheme } from './stages';
 
 export interface SurfacePoint {
@@ -58,7 +59,7 @@ export class Terrain {
       const desired = profileHeight(this.stage, this.noise, x);
       const rise = this.stage.terrain.slopeLimit;
       const drop = this.stage.terrain.dropLimit;
-      const y = Phaser.Math.Clamp(desired, last.y - rise, last.y + drop);
+      const y = clamp(desired, last.y - rise, last.y + drop);
       this.pushPoint(scene, x, y);
     }
   }
@@ -97,7 +98,7 @@ export class Terrain {
     if (x >= last.x) return last.y;
 
     const raw = (x - points[0].x) / this.step;
-    const index = Phaser.Math.Clamp(Math.floor(raw), 0, points.length - 2);
+    const index = clamp(Math.floor(raw), 0, points.length - 2);
     const a = points[index];
     const b = points[index + 1];
     if (!a || !b) return last.y;

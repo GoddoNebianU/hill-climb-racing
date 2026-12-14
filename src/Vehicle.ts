@@ -1,5 +1,6 @@
 import Matter from 'matter-js';
-import Phaser from 'phaser';
+import type * as Phaser from 'phaser';
+import { clamp, wrapAngle } from './math';
 import { aetherSpec, type VehicleSpec } from './vehicles';
 import { HEAD_TEX_SIZE, TEX, VEHICLE_TEX } from './textures';
 
@@ -14,6 +15,13 @@ interface Anchor {
 function wheelOmega(linear: number, radius: number): number {
   return linear / Math.max(1, radius);
 }
+
+/**
+ * Matter applies force as `force / mass * step^2`, so a velocity change meant
+ * per step needs this factor to stay independent of the integrator.
+ */
+const STEP_MS = 1000 / 60;
+const FORCE_PER_ACCEL = 1 / (STEP_MS * STEP_MS);
 
 /**
  * Chassis + two driven wheel/foot bodies held by a triangulated spring axle.
@@ -223,13 +231,16 @@ export class Vehicle {
     const chassis = this.chassis;
     const anyGround = grounded[0] || grounded[1];
     const powered = engineAlive && (gas || brake);
+    // Matter steps at a fixed 60 Hz, so forces meant for one step are spread
+    // across however many drive() calls happen per rendered frame.
+    const callsPerStep = clamp(dt * 60, 0, 3);
 
     if (spec.kind === 'hover') {
       this.hoverDrive(dt, gas, brake, engineAlive, groundY, gravity);
       return;
     }
 
-    const targetLinear = gas ? spec.topSpeed * 0.9 : brake ? -spec.topSpeed * 0.42 : 0;
+    const targetLinear = gas ? spec.topSpeed : brake ? -spec.topSpeed * 0.42 : 0;
     const target = wheelOmega(targetLinear, spec.wheelRadius);
 
     for (let i = 0; i < this.wheels.length; i++) {
@@ -255,12 +266,15 @@ export class Vehicle {
     // Matter tyre friction alone tops out far below the target speed (the
     // contact patch slips), so the engine also pushes the chassis directly.
     // Grip and torque scale the push, and steep climbs still cost speed.
-    if (engineAlive && anyGround) {
-      const desired = gas ? spec.topSpeed * 0.9 : brake ? -spec.topSpeed * 0.42 : 0;
+    if (powered && anyGround) {
+      const desired = gas ? spec.topSpeed : -spec.topSpeed * 0.42;
       const diff = desired - chassis.velocity.x;
       if (Math.abs(diff) > 0.04) {
-        const accel = Phaser.Math.Clamp(diff * 0.018, -0.03, 0.03) * spec.torque * spec.grip;
-        Matter.Body.applyForce(chassis, chassis.position, { x: accel * chassis.mass, y: 0 });
+        const accel = clamp(diff * 0.12, -0.5, 0.5) * spec.torque * spec.grip;
+        Matter.Body.applyForce(chassis, chassis.position, {
+          x: accel * chassis.mass * FORCE_PER_ACCEL * callsPerStep,
+          y: 0,
+        });
       }
     }
 
@@ -280,7 +294,7 @@ export class Vehicle {
     // vertical assist: continuous lift tears the wheel constraints apart.
     if (spec.kind === 'thrust' && engineAlive && gas) {
       Matter.Body.applyForce(chassis, chassis.position, {
-        x: 0.007 * chassis.mass,
+        x: 0.25 * chassis.mass * FORCE_PER_ACCEL * callsPerStep,
         y: 0,
       });
     }
@@ -291,7 +305,7 @@ export class Vehicle {
     if (speed > 0.02) {
       const decel = (0.00034 * speed * speed + (anyGround ? 0.0009 : 0.0003)) * 60 * dt;
       Matter.Body.applyForce(chassis, chassis.position, {
-        x: -(v.x / speed) * decel * chassis.mass,
+        x: -(v.x / speed) * decel * chassis.mass * FORCE_PER_ACCEL * callsPerStep,
         y: 0,
       });
     }
@@ -301,8 +315,8 @@ export class Vehicle {
     // first bump. In the air the player still has full rotation authority.
     if (engineAlive && anyGround) {
       if (grounded[0] && grounded[1]) {
-        const error = Phaser.Math.Angle.Wrap(groundAngle - chassis.angle);
-        const targetAngle = Phaser.Math.Clamp(error * 0.35, -0.12, 0.12);
+        const error = wrapAngle(groundAngle - chassis.angle);
+        const targetAngle = clamp(error * 0.35, -0.12, 0.12);
         const blend = 1 - Math.exp(-dt * 10);
         Matter.Body.setAngularVelocity(
           chassis,
@@ -330,7 +344,7 @@ export class Vehicle {
         const wanted = gas ? -spin : spin;
         const blend = 1 - Math.exp(-dt * 4.5);
         const next = chassis.angularVelocity + (wanted - chassis.angularVelocity) * blend;
-        Matter.Body.setAngularVelocity(chassis, Phaser.Math.Clamp(next, -limit, limit));
+        Matter.Body.setAngularVelocity(chassis, clamp(next, -limit, limit));
       } else {
         Matter.Body.setAngularVelocity(chassis, chassis.angularVelocity * Math.pow(0.975, dt * 60));
       }
@@ -349,17 +363,17 @@ export class Vehicle {
     const chassis = this.chassis;
     const mass = chassis.mass;
 
-    if (engineAlive) {
-      const desired = gas ? spec.topSpeed * 1.02 : brake ? -spec.topSpeed * 0.58 : 0;
+    if (engineAlive && (gas || brake)) {
+      const desired = gas ? spec.topSpeed * 1.02 : -spec.topSpeed * 0.58;
       const diff = desired - chassis.velocity.x;
-      const push = Phaser.Math.Clamp(diff * 0.016, -0.035, 0.035) * (0.7 + spec.torque * 0.4);
+      const push = clamp(diff * 0.016, -0.035, 0.035) * (0.7 + spec.torque * 0.4);
       Matter.Body.applyForce(chassis, chassis.position, { x: push * mass, y: 0 });
     }
 
     // Altitude hold: cancel world gravity, then spring toward hull height.
     const targetY = groundY - (spec.hoverHeight + spec.wheelRadius * 0.55);
     const error = targetY - chassis.position.y;
-    const lift = Phaser.Math.Clamp(
+    const lift = clamp(
       -gravity * 0.001 * 1.04 + error * 0.0018 - chassis.velocity.y * 0.022,
       -0.02,
       0.045,
@@ -375,8 +389,8 @@ export class Vehicle {
         y: 0,
       });
     }
-    const level = Phaser.Math.Angle.Wrap(-chassis.angle);
-    const levelled = chassis.angularVelocity + Phaser.Math.Clamp(level * 0.1, -0.03, 0.03);
+    const level = wrapAngle(-chassis.angle);
+    const levelled = chassis.angularVelocity + clamp(level * 0.1, -0.03, 0.03);
     Matter.Body.setAngularVelocity(chassis, levelled * Math.pow(0.97, dt * 60));
 
     if (gas || brake) {
