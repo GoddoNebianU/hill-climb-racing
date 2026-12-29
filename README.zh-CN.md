@@ -15,35 +15,7 @@
 
 ## 截图
 
-![标题界面：继续关卡、旅程、车库与可变身的筋斗云](screenshots/menu.png)
-
-![旅程：六大章节、每章四关、逐关奖牌与最佳记录](screenshots/journey.png)
-
-![车库第一页：原版五辆车、升级与性能条](screenshots/garage-page1.png)
-
-![车库第二页：蜘蛛、骏马、筋斗云、飞碟、扫帚与火箭车](screenshots/garage.png)
-
-![地球：蜘蛛步行者、牧羊人 NPC 与炮手](screenshots/world-earth.png)
-
-![月球：低重力、星空与地平线上的行星](screenshots/world-moon.png)
-
-![火星：红色台地、沙尘与敌对炮手](screenshots/world-mars.png)
-
-![深空：近乎失重、陨石与外星飞碟](screenshots/world-space.png)
-
-![天界：上升气流、暖光与炽天使守卫](screenshots/world-heaven.png)
-
-![地狱：高重力、硫磺地形与喷口危险](screenshots/world-hell.png)
-
-![战斗：飞行中的弹丸、炮手、NPC 与船体耐久](screenshots/combat.png)
-
-![灵体变身：展开双翼、车轮离地、脚下能量球](screenshots/transform.png)
-
-![关卡完成：奖牌、用时、最佳与下一关解锁](screenshots/results.png)
-
-![390×844 手机车库：每页四辆车与触控按钮](screenshots/garage-mobile.png)
-
-每个世界的 390×844 手机截图位于 `screenshots/world-*-mobile.png`；`journey-mobile.png` 与 `endless-mobile.png` 分别展示手机上的战役与无尽模式。
+![中文主菜单与旅程、车库入口](screenshots/menu-zh.png)
 
 ## 扩张内容
 
